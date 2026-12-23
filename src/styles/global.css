@@ -1,0 +1,271 @@
+@import "tailwindcss";
+
+@keyframes sw-draw-stroke {
+  from {
+    stroke-dashoffset: var(--sw-path-len, 700);
+    opacity: 0.45;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+/* Brisk left-to-right handwriting sweep — generous negative insets preserve soft ambient halo & neon glow */
+@keyframes sw-handwrite-reveal {
+  0% {
+    opacity: 0.95;
+    clip-path: inset(-44px 100% -44px -44px);
+  }
+  100% {
+    opacity: 1;
+    clip-path: inset(-44px -44px -44px -44px);
+  }
+}
+
+@keyframes sw-pop-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.86);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes sw-target-pulse {
+  0% {
+    r: 5;
+    opacity: 0.95;
+  }
+  100% {
+    r: 28;
+    opacity: 0;
+  }
+}
+
+.sw-draw {
+  stroke-dasharray: var(--sw-path-len, 700);
+  stroke-dashoffset: var(--sw-path-len, 700);
+  animation: sw-draw-stroke var(--sw-dur, 420ms) cubic-bezier(0.22, 1, 0.36, 1)
+    var(--sw-delay, 0ms) forwards;
+}
+
+.sw-handwrite {
+  clip-path: inset(-44px 100% -44px -44px);
+  animation: sw-handwrite-reveal var(--sw-write-dur, 300ms)
+    cubic-bezier(0.24, 0.08, 0.24, 1) var(--sw-delay, 0ms) forwards;
+  will-change: clip-path;
+}
+
+.sw-write {
+  opacity: 0;
+  animation: sw-pop-in 260ms cubic-bezier(0.22, 1, 0.36, 1)
+    var(--sw-delay, 80ms) forwards;
+}
+
+.sw-pulse-ring {
+  animation: sw-target-pulse 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+/* Smooth, rounded, flowing lightboard handwriting (Caveat — zero boxy corners) */
+.sw-marker-display {
+  font-family: "Caveat", cursive;
+  font-weight: 700;
+  letter-spacing: 0.015em;
+  -webkit-font-smoothing: antialiased;
+}
+
+.sw-marker-hand {
+  font-family: "Caveat", cursive;
+  font-weight: 700;
+  letter-spacing: 0.012em;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Soft, organic, velvety darkening strictly around the letter silhouettes (zero hard border, zero box!) */
+.sw-letter-backdrop {
+  filter: drop-shadow(0 0 5px rgba(2, 5, 14, 0.88))
+    drop-shadow(0 2px 14px rgba(2, 5, 14, 0.82))
+    drop-shadow(0 0 28px rgba(2, 5, 14, 0.64));
+}
+
+/* Crisp light-paper halo around dark ink strokes on white PDFs & web pages (zero black soot!) */
+.sw-letter-backdrop-light {
+  filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.96))
+    drop-shadow(0 0 14px rgba(255, 255, 255, 0.9));
+}
+
+/* Luminous KaTeX math floating directly on the glassboard — unified with Caveat handwriting */
+.sw-lightboard-math .katex {
+  font-family: "Caveat", "KaTeX_Main", "KaTeX_Math", cursive;
+  font-weight: 700;
+  font-style: normal;
+  font-size: 1em;
+  line-height: 1.25;
+  letter-spacing: 0.012em;
+}
+
+.sw-lightboard-math .katex-display {
+  margin: 0.25rem 0 !important;
+  padding: 0.15em 0;
+  text-align: left !important;
+}
+
+.sw-lightboard-math .katex-display > .katex {
+  font-size: 1.08em;
+}
+
+/* Regular math prose, numbers, operators & punctuation match Caveat */
+.sw-lightboard-math .katex .mathrm,
+.sw-lightboard-math .katex .mathbf,
+.sw-lightboard-math .katex .textrm,
+.sw-lightboard-math .katex .text,
+.sw-lightboard-math .katex .mord,
+.sw-lightboard-math .katex .mbin,
+.sw-lightboard-math .katex .mrel,
+.sw-lightboard-math .katex .mopen,
+.sw-lightboard-math .katex .mclose,
+.sw-lightboard-math .katex .mpunct,
+.sw-lightboard-math .katex .mop:not(.op-symbol) {
+  font-family: "Caveat", "KaTeX_Main", "KaTeX_Math", cursive;
+  font-weight: 700;
+  font-style: normal;
+}
+
+/* Math variables & lowercase Greek (placed after .mord so .mord.mathnormal prefers KaTeX_Math fallback) */
+.sw-lightboard-math .katex .mathnormal,
+.sw-lightboard-math .katex .mathit,
+.sw-lightboard-math .katex .boldsymbol {
+  font-family: "Caveat", "KaTeX_Math", "KaTeX_Main", cursive;
+  font-weight: 700;
+  font-style: normal;
+}
+
+/* Protect KaTeX structural delimiters, large operators, radicals & accents */
+.sw-lightboard-math .katex .delimsizing.size1,
+.sw-lightboard-math .katex .delimsizing.mult .delim-size1 > span,
+.sw-lightboard-math .katex .op-symbol.small-op {
+  font-family: "KaTeX_Size1" !important;
+  font-weight: 400;
+  font-style: normal;
+}
+
+.sw-lightboard-math .katex .delimsizing.size2,
+.sw-lightboard-math .katex .op-symbol.large-op {
+  font-family: "KaTeX_Size2" !important;
+  font-weight: 400;
+  font-style: normal;
+}
+
+.sw-lightboard-math .katex .delimsizing.size3 {
+  font-family: "KaTeX_Size3" !important;
+  font-weight: 400;
+  font-style: normal;
+}
+
+.sw-lightboard-math .katex .delimsizing.size4,
+.sw-lightboard-math .katex .delimsizing.mult .delim-size4 > span {
+  font-family: "KaTeX_Size4" !important;
+  font-weight: 400;
+  font-style: normal;
+}
+
+.sw-lightboard-math .katex .sqrt .sqrt-sign,
+.sw-lightboard-math .katex .hide-tail,
+.sw-lightboard-math .katex .stretchy,
+.sw-lightboard-math .katex .accent .accent-body {
+  font-family: "KaTeX_Main" !important;
+  font-weight: 400;
+  font-style: normal;
+}
+
+/* Protect explicit KaTeX semantic math alphabets (AMS, blackboard bold, calligraphic, etc.) */
+.sw-lightboard-math .katex .amsrm,
+.sw-lightboard-math .katex .mathbb,
+.sw-lightboard-math .katex .textbb {
+  font-family: "KaTeX_AMS" !important;
+  font-weight: 400;
+  font-style: normal;
+}
+
+.sw-lightboard-math .katex .mathcal {
+  font-family: "KaTeX_Caligraphic" !important;
+  font-weight: 400;
+  font-style: normal;
+}
+
+.sw-lightboard-math .katex .mathfrak,
+.sw-lightboard-math .katex .textfrak {
+  font-family: "KaTeX_Fraktur" !important;
+  font-weight: 400;
+  font-style: normal;
+}
+
+.sw-lightboard-math .katex .mathboldfrak,
+.sw-lightboard-math .katex .textboldfrak {
+  font-family: "KaTeX_Fraktur" !important;
+  font-weight: 700;
+  font-style: normal;
+}
+
+.sw-lightboard-math .katex .mathscr,
+.sw-lightboard-math .katex .textscr {
+  font-family: "KaTeX_Script" !important;
+  font-weight: 400;
+  font-style: normal;
+}
+
+.sw-lightboard-math .katex .mathtt,
+.sw-lightboard-math .katex .texttt {
+  font-family: "KaTeX_Typewriter" !important;
+  font-weight: 400;
+  font-style: normal;
+}
+
+.sw-lightboard-math .katex .mathsf,
+.sw-lightboard-math .katex .textsf {
+  font-family: "KaTeX_SansSerif" !important;
+  font-weight: 400;
+  font-style: normal;
+}
+
+.sw-lightboard-math .katex .mathboldsf,
+.sw-lightboard-math .katex .textboldsf {
+  font-family: "KaTeX_SansSerif" !important;
+  font-weight: 700;
+  font-style: normal;
+}
+
+.sw-lightboard-math .katex .mathsfit,
+.sw-lightboard-math .katex .mathitsf,
+.sw-lightboard-math .katex .textitsf {
+  font-family: "KaTeX_SansSerif" !important;
+  font-weight: 400;
+  font-style: italic;
+}
+
+.sw-lightboard-math .katex .mainrm {
+  font-family: "KaTeX_Main" !important;
+  font-weight: 400;
+  font-style: normal;
+}
+
+/* Match fraction bar & radical overline stroke weight to Caveat marker ink */
+.sw-lightboard-math .katex .mfrac .frac-line {
+  border-bottom-width: 0.082em !important;
+  border-radius: 999px;
+}
+
+.sw-lightboard-math .katex .overline .overline-line,
+.sw-lightboard-math .katex .underline .underline-line {
+  border-bottom-width: 0.08em !important;
+  border-radius: 999px;
+}
+
+.sw-lightboard-math .katex .sqrt svg path {
+  stroke: currentColor;
+  stroke-width: 18px;
+  stroke-linejoin: round;
+}

@@ -1,0 +1,29 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# Rust / Tauri
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# Local secrets, logs & downloaded models
+.env
+.env.*
+*.log
+models/
+*.ggml
+*.bin
+
+# Internal local agent notes & local QA screenshots (never publish)
+.agent_notes/
+qa-feedback/**/screenshots/
