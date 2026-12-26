@@ -47,7 +47,6 @@ struct LayerShellApi {
     set_layer: unsafe extern "C" fn(*mut c_void, c_int),
     set_monitor: unsafe extern "C" fn(*mut c_void, *mut c_void),
     set_anchor: unsafe extern "C" fn(*mut c_void, c_int, c_int),
-    set_margin: unsafe extern "C" fn(*mut c_void, c_int, c_int),
     set_exclusive_zone: unsafe extern "C" fn(*mut c_void, c_int),
     set_keyboard_mode: unsafe extern "C" fn(*mut c_void, c_int),
 }
@@ -94,7 +93,6 @@ fn api() -> Option<&'static LayerShellApi> {
             set_layer: load_sym(handle, b"gtk_layer_set_layer\0")?,
             set_monitor: load_sym(handle, b"gtk_layer_set_monitor\0")?,
             set_anchor: load_sym(handle, b"gtk_layer_set_anchor\0")?,
-            set_margin: load_sym(handle, b"gtk_layer_set_margin\0")?,
             set_exclusive_zone: load_sym(handle, b"gtk_layer_set_exclusive_zone\0")?,
             set_keyboard_mode: load_sym(handle, b"gtk_layer_set_keyboard_mode\0")?,
         })
@@ -178,15 +176,6 @@ pub fn set_anchor(win: &gtk::ApplicationWindow, edge: Edge, anchored: bool) {
     };
     unsafe {
         (lib.set_anchor)(gtk_win_ptr(win), edge as c_int, i32::from(anchored));
-    }
-}
-
-pub fn set_margin(win: &gtk::ApplicationWindow, edge: Edge, margin_px: i32) {
-    let Some(lib) = api() else {
-        return;
-    };
-    unsafe {
-        (lib.set_margin)(gtk_win_ptr(win), edge as c_int, margin_px);
     }
 }
 

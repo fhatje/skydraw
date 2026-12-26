@@ -2,12 +2,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 import type {
-  AnnotationBatch,
   AppConfig,
   AppRuntimeState,
-  CaptureMode,
   DemoScene,
-  LocalModelInfo,
   OverlaySnapshot,
 } from "@/schema/annotations";
 
@@ -25,46 +22,24 @@ export const EVENT_OVERLAY_CAPTURE_MASK = "overmark:overlay-capture-mask";
 export const api = {
   getOverlaySnapshot: () => invoke<OverlaySnapshot>("get_overlay_snapshot"),
   getRuntimeState: () => invoke<AppRuntimeState>("get_runtime_state"),
-  applyAnnotationBatch: (batch: AnnotationBatch) =>
-    invoke<OverlaySnapshot>("apply_annotation_batch", { batch }),
+  getConfig: () => invoke<AppConfig>("get_config"),
+  updateConfig: (config: AppConfig) =>
+    invoke<AppConfig>("update_config", { config }),
   loadDemoScene: (scene: DemoScene) =>
     invoke<OverlaySnapshot>("load_demo_scene", { scene }),
+  clearAnnotations: () => invoke<OverlaySnapshot>("clear_annotations"),
   dismissAnnotation: (id: string) =>
     invoke<OverlaySnapshot>("dismiss_annotation", { id }),
-  clearAnnotations: () => invoke<OverlaySnapshot>("clear_annotations"),
+  dismissClickTarget: (id: string) =>
+    invoke<OverlaySnapshot>("dismiss_click_target", { id }),
   setOverlayInteractive: (interactive: boolean) =>
     invoke<OverlaySnapshot>("set_overlay_interactive", { interactive }),
   setOverlayHitRegions: (regions: HitRect[]) =>
     invoke<void>("set_overlay_hit_regions", { regions }),
   setOverlayDragging: (dragging: boolean) =>
     invoke<void>("set_overlay_dragging", { dragging }),
-  nudgePromptBar: (dx: number, dy: number) =>
-    invoke<void>("nudge_prompt_bar", { dx, dy }),
-  setCaptureMode: (mode: CaptureMode) =>
-    invoke<AppRuntimeState>("set_capture_mode", { mode }),
-  getConfig: () => invoke<AppConfig>("get_config"),
-  updateConfig: (config: AppConfig) =>
-    invoke<AppConfig>("update_config", { config }),
-  selectModel: (
-    provider: AppConfig["llm_provider"],
-    model: string,
-    baseUrl?: string | null
-  ) =>
-    invoke<AppRuntimeState>("select_model", {
-      provider,
-      model,
-      baseUrl: baseUrl ?? null,
-    }),
-  discoverLocalModels: () => invoke<LocalModelInfo[]>("discover_local_models"),
   openSettingsWindow: () => invoke<void>("open_settings_window"),
   quitApp: () => invoke<void>("quit_app"),
-  togglePromptBar: () => invoke<boolean>("toggle_prompt_bar"),
-  submitPrompt: (prompt: string) =>
-    invoke<OverlaySnapshot>("submit_prompt", { prompt }),
-  cancelPrompt: () => invoke<AppRuntimeState>("cancel_prompt"),
-  advanceGuideStep: () => invoke<OverlaySnapshot>("advance_guide_step"),
-  toggleGuidePause: () => invoke<AppRuntimeState>("toggle_guide_pause"),
-  stopGuide: () => invoke<AppRuntimeState>("stop_guide"),
 };
 
 export function onOverlayUpdate(

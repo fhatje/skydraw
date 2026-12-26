@@ -1,46 +1,65 @@
 import "@/styles/global.css";
 
 import {
-  Bot,
   Check,
+  Copy,
+  Eraser,
   Eye,
   Keyboard,
-  Mic,
-  RefreshCw,
+  MousePointerClick,
+  Plug,
+  Power,
   Save,
   ShieldCheck,
+  Sigma,
+  Sparkles,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { api, onStatusUpdate } from "@/lib/ipc";
-import type {
-  AppConfig,
-  AppRuntimeState,
-  LocalModelInfo,
-} from "@/schema/annotations";
+import type { AppConfig, AppRuntimeState } from "@/schema/annotations";
 
-type TabId = "model" | "voice" | "capture" | "appearance";
+type TabId = "mcp" | "capture" | "shortcuts";
+
+async function copyToClipboard(text: string): Promise<boolean> {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fallback below if WebView clipboard permission is unavailable
+    }
+  }
+  try {
+    const el = document.createElement("textarea");
+    el.value = text;
+    el.setAttribute("readonly", "");
+    el.style.position = "fixed";
+    el.style.opacity = "0";
+    document.body.appendChild(el);
+    el.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(el);
+    return ok;
+  } catch {
+    return false;
+  }
+}
 
 export function SettingsApp() {
-  const [tab, setTab] = useState<TabId>("model");
+  const [tab, setTab] = useState<TabId>("mcp");
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [excludedAppsInput, setExcludedAppsInput] = useState("");
   const [runtime, setRuntime] = useState<AppRuntimeState | null>(null);
-  const [localModels, setLocalModels] = useState<LocalModelInfo[]>([]);
-  const [scanning, setScanning] = useState(false);
+  const [useExactPath, setUseExactPath] = useState(true);
+  const [copied, setCopied] = useState(false);
+  const [isDirty, setIsDirty] = useState(false);
   const [savedBanner, setSavedBanner] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const dirtyRef = useRef(false);
-  const configRef = useRef<AppConfig | null>(null);
 
-  const scanLocal = () => {
-    setScanning(true);
-    api
-      .discoverLocalModels()
-      .then((models) => setLocalModels(models))
-      .catch(() => {})
-      .finally(() => setScanning(false));
-  };
+  const dirtyRef = useRef(false);
+  const copiedTimerRef = useRef<number | null>(null);
+  const savedTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -59,10 +78,12 @@ export function SettingsApp() {
           .then((cfg) => {
             if (!active) return;
             if (!forceConfig && dirtyRef.current) return;
-            configRef.current = cfg;
             setConfig(cfg);
             setExcludedAppsInput(cfg.excluded_apps.join(", "));
-            if (forceConfig) dirtyRef.current = false;
+            if (forceConfig) {
+              dirtyRef.current = false;
+              setIsDirty(false);
+            }
           })
           .catch((e) => {
             if (active && forceConfig) setError(String(e));
@@ -71,7 +92,6 @@ export function SettingsApp() {
     };
 
     loadFromBackend(true);
-    scanLocal();
 
     const onWindowFocus = () => {
       loadFromBackend(false);
@@ -81,30 +101,18 @@ export function SettingsApp() {
     const unlistenPromise = onStatusUpdate((next) => {
       if (!active) return;
       setRuntime(next);
-      if (!dirtyRef.current) {
-        const cur = configRef.current;
-        if (
-          !cur ||
-          cur.llm_provider !== next.configured_provider ||
-          cur.llm_model !== next.configured_model
-        ) {
-          api
-            .getConfig()
-            .then((cfg) => {
-              if (!active || dirtyRef.current) return;
-              configRef.current = cfg;
-              setConfig(cfg);
-              setExcludedAppsInput(cfg.excluded_apps.join(", "));
-            })
-            .catch(() => {});
-        }
-      }
     });
 
     return () => {
       active = false;
       window.removeEventListener("focus", onWindowFocus);
       unlistenPromise.then((fn) => fn()).catch(() => {});
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+      if (savedTimerRef.current !== null) {
+        window.clearTimeout(savedTimerRef.current);
+      }
     };
   }, []);
 
@@ -118,12 +126,8 @@ export function SettingsApp() {
 
   const update = <K extends keyof AppConfig>(key: K, value: AppConfig[K]) => {
     dirtyRef.current = true;
-    setConfig((prev) => {
-      if (!prev) return prev;
-      const next = { ...prev, [key]: value };
-      configRef.current = next;
-      return next;
-    });
+    setIsDirty(true);
+    setConfig((prev) => (prev ? { ...prev, [key]: value } : prev));
   };
 
   const handleSave = async () => {
@@ -139,11 +143,55 @@ export function SettingsApp() {
       };
       const updated = await api.updateConfig(nextConfig);
       dirtyRef.current = false;
-      configRef.current = updated;
+      setIsDirty(false);
       setConfig(updated);
       setExcludedAppsInput(updated.excluded_apps.join(", "));
       setSavedBanner(true);
-      window.setTimeout(() => setSavedBanner(false), 1800);
+      if (savedTimerRef.current !== null) {
+        window.clearTimeout(savedTimerRef.current);
+      }
+      savedTimerRef.current = window.setTimeout(
+        () => setSavedBanner(false),
+        1800
+      );
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  const resolvedExe = runtime?.executable_path?.trim() || "overmark";
+  const mcpCommand = useExactPath ? resolvedExe : "overmark";
+  const mcpConfigJson = JSON.stringify(
+    {
+      mcpServers: {
+        overmark: {
+          command: mcpCommand,
+          args: ["--mcp"],
+        },
+      },
+    },
+    null,
+    2
+  );
+
+  const handleCopySnippet = async () => {
+    setError(null);
+    const ok = await copyToClipboard(mcpConfigJson);
+    if (ok) {
+      setCopied(true);
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+      copiedTimerRef.current = window.setTimeout(() => setCopied(false), 1800);
+    } else {
+      setError("Could not copy to clipboard — please select the snippet manually.");
+    }
+  };
+
+  const runOverlayAction = async (action: () => Promise<unknown>) => {
+    setError(null);
+    try {
+      await action();
     } catch (e) {
       setError(String(e));
     }
@@ -159,13 +207,11 @@ export function SettingsApp() {
   const navItems: Array<{
     id: TabId;
     label: string;
-    icon: typeof Bot;
-    badge?: string;
+    icon: typeof Plug;
   }> = [
-    { id: "model", label: "Model & Auth", icon: Bot },
-    { id: "voice", label: "Voice / STT", icon: Mic, badge: "Bald" },
+    { id: "mcp", label: "MCP Setup", icon: Plug },
     { id: "capture", label: "Capture & Privacy", icon: Eye },
-    { id: "appearance", label: "Style & Shortcuts", icon: Keyboard },
+    { id: "shortcuts", label: "Shortcuts & System", icon: Keyboard },
   ];
 
   return (
@@ -176,11 +222,13 @@ export function SettingsApp() {
           <h1 className="text-sm font-bold tracking-tight text-white">
             Overmark
           </h1>
-          <p className="text-[11px] text-slate-400">MIT Open Source · v0.1.0</p>
+          <p className="text-[11px] text-slate-400">
+            MCP Desktop Overlay · v0.1.0
+          </p>
         </div>
 
         <nav className="flex-1 space-y-1">
-          {navItems.map(({ id, label, icon: Icon, badge }) => (
+          {navItems.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
               type="button"
@@ -193,350 +241,238 @@ export function SettingsApp() {
             >
               <Icon className="h-4 w-4 shrink-0" />
               <span className="flex-1 truncate">{label}</span>
-              {badge && (
-                <span className="rounded bg-white/8 px-1.5 py-0.5 text-[9px] font-semibold tracking-wide uppercase text-slate-400">
-                  {badge}
-                </span>
-              )}
             </button>
           ))}
         </nav>
 
-        {runtime && (
-          <div className="mt-3 rounded-lg border border-white/10 bg-slate-950/70 p-2.5 text-[11px] text-slate-400">
-            <div className="flex items-center gap-1.5 font-medium text-slate-200">
-              <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-              <span className="truncate">
-                {runtime.platform.os} · {runtime.platform.display_server}
-              </span>
+        <div className="mt-3 space-y-2">
+          {runtime && (
+            <div className="rounded-lg border border-white/10 bg-slate-950/70 p-2.5 text-[11px] text-slate-400">
+              <div className="flex items-center gap-1.5 font-medium text-slate-200">
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                <span className="truncate">
+                  {runtime.platform.os} · {runtime.platform.display_server}
+                </span>
+              </div>
+              <p className="mt-1 leading-snug">
+                Click-through:{" "}
+                {runtime.platform.click_through_supported
+                  ? "Active"
+                  : "Limited"}
+              </p>
+              <p className="leading-snug">
+                Self-exclusion:{" "}
+                {runtime.platform.capture_self_exclusion_supported
+                  ? "Active"
+                  : "Fallback"}
+              </p>
+              <p className="leading-snug">
+                Protected apps:{" "}
+                {runtime.platform.excluded_apps_supported
+                  ? "Active"
+                  : "Not enforced"}
+              </p>
             </div>
-            <p className="mt-1 leading-snug">
-              Click-through:{" "}
-              {runtime.platform.click_through_supported ? "Active" : "Limited"}
-            </p>
-            <p className="leading-snug">
-              Self-exclusion:{" "}
-              {runtime.platform.capture_self_exclusion_supported
-                ? "Active"
-                : "Fallback"}
-            </p>
-            <p className="leading-snug">
-              Excluded apps:{" "}
-              {runtime.platform.excluded_apps_supported
-                ? "Active"
-                : "Not active"}
-            </p>
-          </div>
-        )}
+          )}
+
+          <button
+            type="button"
+            onClick={() => api.quitApp().catch(() => {})}
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:border-rose-400/40 hover:bg-rose-500/15 hover:text-rose-200"
+          >
+            <Power className="h-3.5 w-3.5" />
+            Quit Overmark
+          </button>
+        </div>
       </aside>
 
       {/* Main content */}
       <main className="flex flex-1 flex-col overflow-hidden">
         <div className="flex-1 space-y-5 overflow-y-auto p-6">
-          {tab === "model" && (
+          {tab === "mcp" && (
             <section className="space-y-4">
               <div>
                 <h2 className="text-base font-semibold text-white">
-                  Vision Model & Authentication
+                  Connect Any Vision MCP Client
                 </h2>
-                <p className="mt-0.5 text-xs text-slate-400">
-                  Zero-setup default auto-detects your logged-in Codex CLI or
-                  running local Ollama / LM Studio vision models.
+                <p className="mt-0.5 text-xs leading-relaxed text-slate-400">
+                  Overmark runs as a local Stdio MCP server (
+                  <code className="rounded bg-white/8 px-1 py-0.5 font-mono text-[11px] text-amber-200">
+                    overmark --mcp
+                  </code>
+                  ) for Claude Desktop, Cursor, Antigravity, Codex CLI, Zed,
+                  Cline, and other MCP clients. Your AI client keeps the model,
+                  login, and chat — zero accounts or API keys live inside
+                  Overmark.
                 </p>
               </div>
 
-              {/* Zero-setup local & CLI model discovery */}
-              <div className="rounded-xl border border-white/10 bg-slate-900/60 p-3.5">
-                <div className="flex items-center justify-between">
+              {/* 1-Click Copy MCP Config Snippet */}
+              <div className="space-y-2.5 rounded-xl border border-white/10 bg-slate-900/60 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-slate-200">
-                    Detected Local &amp; CLI Backends (Zero Setup)
+                    MCP Client Configuration
                   </span>
-                  <button
-                    type="button"
-                    onClick={scanLocal}
-                    disabled={scanning}
-                    className="flex items-center gap-1 rounded-md bg-white/8 px-2 py-1 text-[11px] text-slate-200 transition hover:bg-white/15 disabled:opacity-50"
-                  >
-                    <RefreshCw
-                      className={`h-3 w-3 ${scanning ? "animate-spin" : ""}`}
-                    />
-                    Refresh
-                  </button>
-                </div>
+                  <div className="flex items-center gap-1.5">
+                    <div className="inline-flex rounded-lg border border-white/10 bg-slate-950/80 p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setUseExactPath(true)}
+                        className={`rounded-md px-2 py-0.5 font-medium transition ${
+                          useExactPath
+                            ? "bg-amber-400/20 text-amber-200"
+                            : "text-slate-400 hover:text-slate-200"
+                        }`}
+                      >
+                        Exact Path
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setUseExactPath(false)}
+                        className={`rounded-md px-2 py-0.5 font-medium transition ${
+                          !useExactPath
+                            ? "bg-amber-400/20 text-amber-200"
+                            : "text-slate-400 hover:text-slate-200"
+                        }`}
+                      >
+                        PATH (&quot;overmark&quot;)
+                      </button>
+                    </div>
 
-                {localModels.length === 0 ? (
-                  <p className="mt-2 text-[11px] text-slate-400">
-                    {scanning
-                      ? "Scanning Ollama (11434) and LM Studio (1234)..."
-                      : "No local models detected. Start Ollama or LM Studio to run locally with zero setup."}
-                  </p>
-                ) : (
-                  <div className="mt-2.5 flex flex-wrap gap-1.5">
                     <button
                       type="button"
-                      onClick={() => {
-                        const preferred =
-                          localModels.find((m) => m.provider === "codex_cli") ??
-                          localModels[0];
-                        const provider = preferred?.provider ?? "ollama";
-                        update("llm_provider", provider);
-                        update("llm_auth", "local_no_auth");
-                        update("llm_model", "auto");
-                        update(
-                          "llm_base_url",
-                          provider === "codex_cli"
-                            ? null
-                            : (preferred?.base_url ?? "http://127.0.0.1:11434")
-                        );
-                      }}
-                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
-                        config.llm_model === "auto"
-                          ? "border-amber-400/60 bg-amber-400/15 text-amber-200"
-                          : "border-white/10 bg-slate-950/60 text-slate-300 hover:border-white/25"
+                      onClick={handleCopySnippet}
+                      className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                        copied
+                          ? "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/40"
+                          : "bg-amber-400 text-slate-950 hover:bg-amber-300"
                       }`}
                     >
-                      Auto (best local vision)
+                      {copied ? (
+                        <>
+                          <Check className="h-3.5 w-3.5" />
+                          Copied!
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" />
+                          Copy JSON
+                        </>
+                      )}
                     </button>
-                    {localModels.map((m) => {
-                      const active =
-                        config.llm_provider === m.provider &&
-                        config.llm_model === m.name;
-                      return (
-                        <button
-                          key={`${m.provider}-${m.name}`}
-                          type="button"
-                          onClick={() => {
-                            update("llm_provider", m.provider);
-                            update("llm_auth", "local_no_auth");
-                            update("llm_model", m.name);
-                            update(
-                              "llm_base_url",
-                              m.provider === "codex_cli" ? null : m.base_url
-                            );
-                          }}
-                          title={m.description ?? m.name}
-                          className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] transition ${
-                            active
-                              ? "border-amber-400/60 bg-amber-400/15 text-amber-200"
-                              : "border-white/10 bg-slate-950/60 text-slate-300 hover:border-white/25"
-                          }`}
-                        >
-                          <span className="font-mono">
-                            {m.display_name || m.name}
-                          </span>
-                          {m.provider === "codex_cli" && (
-                            <span className="rounded bg-cyan-500/20 px-1 py-0.2 text-[9px] font-bold uppercase text-cyan-300">
-                              Codex
-                            </span>
-                          )}
-                          {m.supports_vision && (
-                            <span className="rounded bg-emerald-500/20 px-1 py-0.2 text-[9px] font-bold uppercase text-emerald-300">
-                              Vision
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
+                  </div>
+                </div>
+
+                <pre className="overflow-x-auto rounded-lg border border-white/8 bg-slate-950/90 p-3 font-mono text-[11px] leading-relaxed text-cyan-200 select-all">
+                  {mcpConfigJson}
+                </pre>
+
+                <p className="text-[11px] leading-snug text-slate-400">
+                  Paste this into your MCP client config. When your assistant
+                  calls{" "}
+                  <code className="font-mono text-slate-200">
+                    capture_screen
+                  </code>{" "}
+                  or{" "}
+                  <code className="font-mono text-slate-200">
+                    draw_annotations
+                  </code>
+                  , Overmark starts its click-through overlay daemon
+                  automatically if it is not already running.
+                </p>
+              </div>
+
+              {/* Live Overlay Controls / Quick Test Card */}
+              <div className="space-y-3 rounded-xl border border-white/10 bg-slate-900/60 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-semibold text-slate-200">
+                      Live Overlay Controls &amp; Quick Test
+                    </h3>
+                    <p className="text-[11px] text-slate-400">
+                      Preview Overmark&apos;s lightboard arrows and handwritten
+                      KaTeX math right now.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 text-[11px]">
+                    <span className="rounded-full border border-white/10 bg-slate-950/80 px-2.5 py-0.5 font-medium text-slate-300">
+                      Annotations:{" "}
+                      <strong className="text-white">
+                        {runtime?.annotation_count ?? 0}
+                      </strong>
+                    </span>
+                    <span
+                      className={`rounded-full border px-2.5 py-0.5 font-medium ${
+                        runtime?.overlay_interactive
+                          ? "border-cyan-400/40 bg-cyan-500/15 text-cyan-200"
+                          : "border-emerald-400/30 bg-emerald-500/10 text-emerald-300"
+                      }`}
+                    >
+                      {runtime?.overlay_interactive
+                        ? "Interactive Lock"
+                        : "Click-Through"}
+                    </span>
+                  </div>
+                </div>
+
+                {runtime?.status_message && (
+                  <div className="rounded-lg border border-white/8 bg-slate-950/60 px-3 py-1.5 text-[11px] text-slate-300">
+                    {runtime.status_message}
                   </div>
                 )}
-              </div>
 
-              <div className="grid grid-cols-2 gap-4">
-                <label className="block space-y-1.5 text-xs">
-                  <span className="font-medium text-slate-300">Provider</span>
-                  <select
-                    value={config.llm_provider}
-                    onChange={(e) =>
-                      update(
-                        "llm_provider",
-                        e.target.value as AppConfig["llm_provider"]
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      runOverlayAction(() =>
+                        api.loadDemoScene("ui_walkthrough")
                       )
                     }
-                    className="w-full rounded-lg border border-white/15 bg-slate-900 px-3 py-2 text-xs text-white outline-none focus:border-amber-400"
+                    className="flex items-center justify-center gap-1.5 rounded-lg border border-amber-400/25 bg-amber-400/10 px-3 py-2 text-xs font-medium text-amber-200 transition hover:bg-amber-400/20"
                   >
-                    <option value="codex_cli">
-                      Codex CLI (Logged-in · Fast)
-                    </option>
-                    <option value="ollama">Ollama (Local)</option>
-                    <option value="open_ai_compatible">
-                      OpenAI-Compatible (LM Studio / Local)
-                    </option>
-                    <option value="gemini" disabled>
-                      Google Gemini (In Vorbereitung)
-                    </option>
-                    <option value="open_ai" disabled>
-                      OpenAI (In Vorbereitung)
-                    </option>
-                    <option value="anthropic" disabled>
-                      Anthropic Claude (In Vorbereitung)
-                    </option>
-                  </select>
-                </label>
+                    <Sparkles className="h-3.5 w-3.5" />
+                    Demo: UI Arrows
+                  </button>
 
-                <label className="block space-y-1.5 text-xs">
-                  <span className="font-medium text-slate-300">Auth Method</span>
-                  <select
-                    value={config.llm_auth}
-                    onChange={(e) =>
-                      update(
-                        "llm_auth",
-                        e.target.value as AppConfig["llm_auth"]
+                  <button
+                    type="button"
+                    onClick={() =>
+                      runOverlayAction(() =>
+                        api.loadDemoScene("pdf_math_derivation")
                       )
                     }
-                    className="w-full rounded-lg border border-white/15 bg-slate-900 px-3 py-2 text-xs text-white outline-none focus:border-amber-400"
+                    className="flex items-center justify-center gap-1.5 rounded-lg border border-violet-400/25 bg-violet-400/10 px-3 py-2 text-xs font-medium text-violet-200 transition hover:bg-violet-400/20"
                   >
-                    <option value="local_no_auth">
-                      Local / Codex CLI (Aktiv)
-                    </option>
-                    <option value="api_key" disabled>
-                      BYOK API Key (In Vorbereitung)
-                    </option>
-                    <option value="o_auth_device_code" disabled>
-                      OAuth Device Login (In Vorbereitung)
-                    </option>
-                    <option value="o_auth_pkce" disabled>
-                      OAuth PKCE Login (In Vorbereitung)
-                    </option>
-                  </select>
-                </label>
-              </div>
+                    <Sigma className="h-3.5 w-3.5" />
+                    Demo: Math (KaTeX)
+                  </button>
 
-              <div className="grid grid-cols-2 gap-4">
-                <label className="block space-y-1.5 text-xs">
-                  <span className="font-medium text-slate-300">Model ID</span>
-                  <input
-                    type="text"
-                    value={config.llm_model}
-                    onChange={(e) => update("llm_model", e.target.value)}
-                    className="w-full rounded-lg border border-white/15 bg-slate-900 px-3 py-2 text-xs text-white outline-none focus:border-amber-400"
-                  />
-                </label>
-
-                <label className="block space-y-1.5 text-xs">
-                  <span className="font-medium text-slate-300">
-                    Speed vs. Precision
-                  </span>
-                  <select
-                    value={config.vision_speed}
-                    onChange={(e) =>
-                      update(
-                        "vision_speed",
-                        e.target.value as AppConfig["vision_speed"]
+                  <button
+                    type="button"
+                    onClick={() =>
+                      runOverlayAction(() =>
+                        api.setOverlayInteractive(
+                          !(runtime?.overlay_interactive ?? false)
+                        )
                       )
                     }
-                    className="w-full rounded-lg border border-white/15 bg-slate-900 px-3 py-2 text-xs text-white outline-none focus:border-amber-400"
+                    className="flex items-center justify-center gap-1.5 rounded-lg border border-white/12 bg-white/5 px-3 py-2 text-xs font-medium text-slate-200 transition hover:bg-white/12"
                   >
-                    <option value="fast">
-                      Fast (no thinking · 1280px · snappiest)
-                    </option>
-                    <option value="accurate">
-                      Accurate (light thinking · 1600px · tiny UIs)
-                    </option>
-                  </select>
-                </label>
-              </div>
+                    <MousePointerClick className="h-3.5 w-3.5" />
+                    Toggle Interactive
+                  </button>
 
-              <label className="block space-y-1.5 text-xs">
-                <span className="font-medium text-slate-300">
-                  Custom Base URL (optional, e.g. http://localhost:11434/v1)
-                </span>
-                <input
-                  type="text"
-                  value={config.llm_base_url ?? ""}
-                  onChange={(e) =>
-                    update(
-                      "llm_base_url",
-                      e.target.value.trim() ? e.target.value.trim() : null
-                    )
-                  }
-                  placeholder="Default provider endpoint"
-                  className="w-full rounded-lg border border-white/15 bg-slate-900 px-3 py-2 text-xs text-white placeholder-slate-500 outline-none focus:border-amber-400"
-                />
-              </label>
-            </section>
-          )}
-
-          {tab === "voice" && (
-            <section className="space-y-4">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <h2 className="text-base font-semibold text-white">
-                    Modular Dictation (STT)
-                  </h2>
-                  <p className="mt-0.5 text-xs text-slate-400">
-                    Spracheingabe per lokalem Whisper, Cloud-STT oder direktem
-                    Audio-to-LLM.
-                  </p>
-                </div>
-                <span className="shrink-0 rounded-md border border-amber-400/35 bg-amber-400/15 px-2 py-0.5 text-[10px] font-semibold tracking-wide uppercase text-amber-200">
-                  In Vorbereitung
-                </span>
-              </div>
-
-              <div className="rounded-xl border border-amber-400/20 bg-amber-950/20 px-3.5 py-2.5 text-xs text-amber-200/90">
-                Diktieren ist in dieser Version noch nicht verdrahtet. Alle
-                Voice-/STT-Optionen unten sind vorübergehend deaktiviert.
-              </div>
-
-              <div className="space-y-4 opacity-55">
-                <label className="block space-y-1.5 text-xs">
-                  <span className="font-medium text-slate-300">
-                    STT Backend
-                  </span>
-                  <select
-                    disabled
-                    value={config.stt_backend}
-                    onChange={(e) =>
-                      update(
-                        "stt_backend",
-                        e.target.value as AppConfig["stt_backend"]
-                      )
+                  <button
+                    type="button"
+                    onClick={() =>
+                      runOverlayAction(() => api.clearAnnotations())
                     }
-                    className="w-full cursor-not-allowed rounded-lg border border-white/15 bg-slate-900 px-3 py-2 text-xs text-slate-400 outline-none"
+                    className="flex items-center justify-center gap-1.5 rounded-lg border border-white/12 bg-white/5 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-rose-400/35 hover:bg-rose-500/15 hover:text-rose-200"
                   >
-                    <option value="local_whisper">
-                      Local Whisper (whisper.cpp · In Vorbereitung)
-                    </option>
-                    <option value="cloud_open_ai_compatible">
-                      Cloud STT (In Vorbereitung)
-                    </option>
-                    <option value="direct_multimodal_audio">
-                      Direct Audio to Multimodal LLM (In Vorbereitung)
-                    </option>
-                  </select>
-                </label>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <label className="block space-y-1.5 text-xs">
-                    <span className="font-medium text-slate-300">
-                      Whisper Model
-                    </span>
-                    <select
-                      disabled
-                      value={config.whisper_model}
-                      onChange={(e) => update("whisper_model", e.target.value)}
-                      className="w-full cursor-not-allowed rounded-lg border border-white/15 bg-slate-900 px-3 py-2 text-xs text-slate-400 outline-none"
-                    >
-                      <option value="tiny">tiny (~75 MB · fastest)</option>
-                      <option value="base">base (~145 MB · balanced)</option>
-                      <option value="small">small (~465 MB · accurate)</option>
-                      <option value="large-v3-turbo">
-                        large-v3-turbo (~1.6 GB · best)
-                      </option>
-                    </select>
-                  </label>
-
-                  <label className="block space-y-1.5 text-xs">
-                    <span className="font-medium text-slate-300">Language</span>
-                    <input
-                      disabled
-                      type="text"
-                      value={config.stt_language}
-                      onChange={(e) => update("stt_language", e.target.value)}
-                      placeholder="auto, de, en"
-                      className="w-full cursor-not-allowed rounded-lg border border-white/15 bg-slate-900 px-3 py-2 text-xs text-slate-400 outline-none"
-                    />
-                  </label>
+                    <Eraser className="h-3.5 w-3.5" />
+                    Clear Overlay
+                  </button>
                 </div>
               </div>
             </section>
@@ -546,70 +482,77 @@ export function SettingsApp() {
             <section className="space-y-4">
               <div>
                 <h2 className="text-base font-semibold text-white">
-                  Screen Capture & Privacy
+                  Capture &amp; Privacy
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-400">
-                  Control when frames are captured and which sensitive apps are
-                  automatically excluded.
+                  Control how{" "}
+                  <code className="font-mono text-slate-200">
+                    capture_screen
+                  </code>{" "}
+                  prepares screenshots and which sensitive apps automatically
+                  block capture.
                 </p>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
-                <label className="block space-y-1.5 text-xs">
-                  <span className="font-medium text-slate-300">
-                    Default Capture Mode
-                  </span>
-                  <select
-                    value={config.default_capture_mode}
-                    onChange={(e) =>
-                      update(
-                        "default_capture_mode",
-                        e.target.value as AppConfig["default_capture_mode"]
-                      )
-                    }
-                    className="w-full rounded-lg border border-white/15 bg-slate-900 px-3 py-2 text-xs text-white outline-none focus:border-amber-400"
-                  >
-                    <option value="ask">Ask (On-Demand)</option>
-                    <option value="guide">Guide (Step-by-Step)</option>
-                    <option value="watch" disabled>
-                      Watch (In Vorbereitung)
-                    </option>
-                  </select>
-                </label>
+              <label className="flex items-center justify-between gap-4 rounded-xl border border-white/10 bg-slate-900/60 px-4 py-3 text-xs">
+                <div>
+                  <div className="font-medium text-slate-200">
+                    Exclude overlay from screenshots
+                  </div>
+                  <div className="mt-0.5 text-slate-400">
+                    Prevents your AI client from seeing previous arrows and
+                    notes in subsequent captures.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={config.exclude_overlay_from_capture}
+                  onChange={(e) =>
+                    update("exclude_overlay_from_capture", e.target.checked)
+                  }
+                  className="h-4 w-4 shrink-0 accent-amber-400"
+                />
+              </label>
 
-                <label className="block space-y-1.5 text-xs">
-                  <span className="font-medium text-slate-300">
-                    Guide Poll Interval (ms)
-                  </span>
-                  <input
-                    type="number"
-                    min={500}
-                    max={3000}
-                    step={100}
-                    value={config.watch_interval_ms}
-                    onChange={(e) =>
-                      update("watch_interval_ms", Number(e.target.value) || 900)
-                    }
-                    className="w-full rounded-lg border border-white/15 bg-slate-900 px-3 py-2 text-xs text-white outline-none focus:border-amber-400"
-                  />
-                </label>
-              </div>
+              <label className="flex items-center justify-between gap-4 rounded-xl border border-white/10 bg-slate-900/60 px-4 py-3 text-xs">
+                <div>
+                  <div className="font-medium text-slate-200">
+                    Burn invisible 0..1000 coordinate grid into captures
+                  </div>
+                  <div className="mt-0.5 text-slate-400">
+                    Adds subtle reference lines and interior (x,y) markers to
+                    captured frames so vision models hit small controls
+                    accurately (never visible on your screen).
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={config.send_coordinate_grid}
+                  onChange={(e) =>
+                    update("send_coordinate_grid", e.target.checked)
+                  }
+                  className="h-4 w-4 shrink-0 accent-amber-400"
+                />
+              </label>
 
-              <label className="block space-y-1.5 rounded-xl border border-white/10 bg-slate-900/60 p-3.5 text-xs">
+              <label className="block space-y-2 rounded-xl border border-white/10 bg-slate-900/60 p-4 text-xs">
                 <div className="font-medium text-slate-200">
-                  Geschützte Apps (kommagetrennt · Screenshot-Sperre)
+                  Protected Apps (Screenshot Block)
                 </div>
                 <p className="text-slate-400">
-                  Sobald ein Fenster mit passender Klasse oder Titel auf dem
-                  aktiven Workspace sichtbar ist, werden Screenshots und
-                  Guide-Auto-Advance sofort blockiert.
+                  Comma-separated app names or window classes. Whenever a
+                  matching window is visible on an active workspace,{" "}
+                  <code className="font-mono text-slate-200">
+                    capture_screen
+                  </code>{" "}
+                  is blocked fail-closed.
                 </p>
                 {runtime && !runtime.platform.excluded_apps_supported && (
                   <div className="rounded-lg border border-amber-400/25 bg-amber-950/25 px-3 py-2 text-[11px] leading-snug text-amber-200/90">
-                    Hinweis: Aktive Fensterlisten-Blockierung wird aktuell auf
-                    Hyprland und Sway durchgesetzt und ist auf diesem System (
-                    {runtime.platform.os} · {runtime.platform.display_server})
-                    noch nicht aktiv. Die Liste wird dennoch gespeichert.
+                    Active protected-app blocking is currently enforced on
+                    Hyprland and Sway and is not yet active on this platform (
+                    {runtime.platform.os} · {runtime.platform.display_server}).
+                    Your list is still saved for future support.
                   </div>
                 )}
                 <input
@@ -627,126 +570,36 @@ export function SettingsApp() {
                     );
                   }}
                   placeholder="1Password, Bitwarden, KeePassXC"
-                  className="mt-1 w-full rounded-lg border border-white/15 bg-slate-950/90 px-3 py-2 text-xs text-white placeholder-slate-500 outline-none focus:border-amber-400"
-                />
-              </label>
-
-              <label className="flex items-center justify-between rounded-xl border border-white/10 bg-slate-900/60 px-3.5 py-2.5 text-xs">
-                <div>
-                  <div className="font-medium text-slate-200">
-                    Exclude overlay from screenshots
-                  </div>
-                  <div className="text-slate-400">
-                    Prevents the model from seeing its own arrows in subsequent
-                    captures.
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={config.exclude_overlay_from_capture}
-                  onChange={(e) =>
-                    update("exclude_overlay_from_capture", e.target.checked)
-                  }
-                  className="h-4 w-4 accent-amber-400"
-                />
-              </label>
-
-              <label className="flex items-center justify-between rounded-xl border border-white/10 bg-slate-900/60 px-3.5 py-2.5 text-xs">
-                <div>
-                  <div className="font-medium text-slate-200">
-                    Burn invisible coordinate grid into captures
-                  </div>
-                  <div className="text-slate-400">
-                    Helps weaker vision models hit tiny checkboxes accurately
-                    (hidden from your screen).
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={config.send_coordinate_grid}
-                  onChange={(e) =>
-                    update("send_coordinate_grid", e.target.checked)
-                  }
-                  className="h-4 w-4 accent-amber-400"
+                  className="w-full rounded-lg border border-white/15 bg-slate-950/90 px-3 py-2 text-xs text-white placeholder-slate-500 outline-none focus:border-amber-400"
                 />
               </label>
             </section>
           )}
 
-          {tab === "appearance" && (
+          {tab === "shortcuts" && (
             <section className="space-y-4">
               <div>
                 <h2 className="text-base font-semibold text-white">
-                  Annotation Style & Global Shortcuts
+                  Shortcuts &amp; System
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-400">
-                  Tune marker appearance and keyboard shortcuts.
+                  Instant keyboard controls for clearing or interacting with the
+                  overlay, plus detected platform capabilities.
                 </p>
               </div>
 
-              <div className="grid grid-cols-2 gap-4 opacity-60">
-                <label className="block space-y-1.5 text-xs">
-                  <span className="flex items-center justify-between font-medium text-slate-300">
-                    <span>Marker Style</span>
-                    <span className="rounded bg-white/8 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-slate-400">
-                      In Vorbereitung
-                    </span>
-                  </span>
-                  <select
-                    disabled
-                    value={config.marker_style}
-                    onChange={(e) =>
-                      update(
-                        "marker_style",
-                        e.target.value as AppConfig["marker_style"]
-                      )
-                    }
-                    className="w-full cursor-not-allowed rounded-lg border border-white/15 bg-slate-900 px-3 py-2 text-xs text-slate-400 outline-none"
-                  >
-                    <option value="hand_drawn">
-                      Hand-Drawn Teacher Marker
-                    </option>
-                    <option value="crisp_vector">Crisp Technical Vector</option>
-                  </select>
-                </label>
-
-                <label className="block space-y-1.5 text-xs">
-                  <span className="flex items-center justify-between font-medium text-slate-300">
-                    <span>Font Scale</span>
-                    <span className="rounded bg-white/8 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-slate-400">
-                      In Vorbereitung
-                    </span>
-                  </span>
-                  <input
-                    disabled
-                    type="number"
-                    min={0.8}
-                    max={1.5}
-                    step={0.1}
-                    value={config.font_scale}
-                    onChange={(e) =>
-                      update("font_scale", Number(e.target.value) || 1.0)
-                    }
-                    className="w-full cursor-not-allowed rounded-lg border border-white/15 bg-slate-900 px-3 py-2 text-xs text-slate-400 outline-none"
-                  />
-                </label>
-              </div>
-
-              <div className="space-y-2 rounded-xl border border-white/10 bg-slate-900/50 p-3.5 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-300">Toggle Prompt Bar</span>
-                  <kbd className="rounded bg-white/10 px-2 py-0.5 font-mono text-[11px] text-amber-300">
-                    {formatShortcut(config.shortcut_toggle_bar)}
-                  </kbd>
+              <div className="space-y-2.5 rounded-xl border border-white/10 bg-slate-900/60 p-4 text-xs">
+                <div className="text-[11px] font-semibold tracking-wide uppercase text-slate-400">
+                  Global Shortcuts
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-slate-300">Clear Screen Overlay</span>
+                  <span className="text-slate-200">Clear Screen Overlay</span>
                   <kbd className="rounded bg-white/10 px-2 py-0.5 font-mono text-[11px] text-amber-300">
                     {formatShortcut(config.shortcut_clear_overlay)}
                   </kbd>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-slate-300">
+                  <span className="text-slate-200">
                     Toggle Card Interaction
                   </span>
                   <kbd className="rounded bg-white/10 px-2 py-0.5 font-mono text-[11px] text-amber-300">
@@ -756,20 +609,69 @@ export function SettingsApp() {
               </div>
 
               {isWayland && (
-                <div className="space-y-2 rounded-xl border border-cyan-400/20 bg-cyan-950/20 p-3.5 text-[11px] text-slate-300">
+                <div className="space-y-2 rounded-xl border border-cyan-400/20 bg-cyan-950/20 p-4 text-[11px] text-slate-300">
                   <div className="font-semibold text-cyan-200">
                     Wayland Compositor Keybindings (Hyprland / Sway / Omarchy)
                   </div>
                   <p className="leading-relaxed text-slate-400">
                     Wayland compositors manage global hotkeys directly. Bind
-                    your preferred shortcuts to Overmark&apos;s instant
-                    socket CLI:
+                    your preferred shortcuts to Overmark&apos;s instant CLI:
                   </p>
                   <pre className="overflow-x-auto rounded-lg bg-slate-950/80 p-2.5 font-mono text-[10.5px] text-cyan-200">
-{`overmark --toggle-bar
-overmark --clear
-overmark --toggle-interact`}
+{`overmark --clear
+overmark --toggle-interact
+overmark --settings`}
                   </pre>
+                </div>
+              )}
+
+              {runtime && (
+                <div className="space-y-2 rounded-xl border border-white/10 bg-slate-900/60 p-4 text-xs">
+                  <div className="text-[11px] font-semibold tracking-wide uppercase text-slate-400">
+                    Platform Capabilities
+                  </div>
+                  <div className="grid grid-cols-2 gap-y-1.5 text-[11px]">
+                    <span className="text-slate-400">Operating System</span>
+                    <span className="font-mono text-slate-200">
+                      {runtime.platform.os}
+                    </span>
+
+                    <span className="text-slate-400">Display Server</span>
+                    <span className="font-mono text-slate-200">
+                      {runtime.platform.display_server}
+                    </span>
+
+                    <span className="text-slate-400">Click-Through Overlay</span>
+                    <span className="text-slate-200">
+                      {runtime.platform.click_through_supported
+                        ? "Supported"
+                        : "Limited"}
+                    </span>
+
+                    <span className="text-slate-400">
+                      Capture Self-Exclusion
+                    </span>
+                    <span className="text-slate-200">
+                      {runtime.platform.capture_self_exclusion_supported
+                        ? "Supported"
+                        : "Fallback"}
+                    </span>
+
+                    <span className="text-slate-400">
+                      Protected Apps Block
+                    </span>
+                    <span className="text-slate-200">
+                      {runtime.platform.excluded_apps_supported
+                        ? "Active (Hyprland / Sway)"
+                        : "Not enforced on this platform"}
+                    </span>
+                  </div>
+
+                  {runtime.platform.notes && (
+                    <p className="mt-2 rounded-lg border border-white/8 bg-slate-950/60 px-3 py-2 text-[11px] leading-snug text-slate-300">
+                      {runtime.platform.notes}
+                    </p>
+                  )}
                 </div>
               )}
             </section>
@@ -780,10 +682,13 @@ overmark --toggle-interact`}
         <footer className="flex items-center justify-between border-t border-white/10 bg-slate-900/40 px-6 py-3">
           <div className="text-xs">
             {error && <span className="text-rose-400">{error}</span>}
-            {savedBanner && (
+            {!error && savedBanner && (
               <span className="flex items-center gap-1.5 text-emerald-400">
                 <Check className="h-3.5 w-3.5" /> Settings saved
               </span>
+            )}
+            {!error && !savedBanner && isDirty && (
+              <span className="text-amber-300/90">Unsaved changes</span>
             )}
           </div>
           <button

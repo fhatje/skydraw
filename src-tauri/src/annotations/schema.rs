@@ -1,18 +1,7 @@
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-
-/// Capture policy mode, dynamically switchable by user or suggested by the model.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum CaptureMode {
-    /// On-demand capture when the user submits a prompt or dictates.
-    #[default]
-    Ask,
-    /// Adaptive background polling with pixel-diff & settle debounce.
-    Watch,
-    /// Higher-cadence step-by-step walkthrough mode.
-    Guide,
-}
 
 /// High-contrast marker palette designed to stay readable on both light and dark UIs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -103,6 +92,10 @@ pub enum Annotation {
         thickness: Option<f64>,
         #[serde(default = "default_true")]
         pulse_target: bool,
+        #[serde(default)]
+        dismiss_on_click: bool,
+        #[serde(default)]
+        group: Option<String>,
     },
     Highlight {
         #[serde(default = "generate_id")]
@@ -114,6 +107,10 @@ pub enum Annotation {
         label: Option<String>,
         #[serde(default)]
         color: AnnotationColor,
+        #[serde(default)]
+        dismiss_on_click: bool,
+        #[serde(default)]
+        group: Option<String>,
     },
     StepBadge {
         #[serde(default = "generate_id")]
@@ -124,6 +121,10 @@ pub enum Annotation {
         label: Option<String>,
         #[serde(default)]
         color: AnnotationColor,
+        #[serde(default)]
+        dismiss_on_click: bool,
+        #[serde(default)]
+        group: Option<String>,
     },
     Callout {
         #[serde(default = "generate_id")]
@@ -141,7 +142,22 @@ pub enum Annotation {
         color: AnnotationColor,
         #[serde(default)]
         width_px: Option<u32>,
+        #[serde(default)]
+        dismiss_on_click: bool,
+        #[serde(default)]
+        group: Option<String>,
     },
+}
+
+fn normalize_group(group: &mut Option<String>) {
+    if let Some(raw) = group {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            *group = None;
+        } else if trimmed.len() != raw.len() {
+            *raw = trimmed.to_string();
+        }
+    }
 }
 
 impl Annotation {
@@ -154,8 +170,36 @@ impl Annotation {
         }
     }
 
+    pub fn dismiss_on_click(&self) -> bool {
+        match self {
+            Self::Arrow {
+                dismiss_on_click, ..
+            }
+            | Self::Highlight {
+                dismiss_on_click, ..
+            }
+            | Self::StepBadge {
+                dismiss_on_click, ..
+            }
+            | Self::Callout {
+                dismiss_on_click, ..
+            } => *dismiss_on_click,
+        }
+    }
+
+    pub fn group(&self) -> Option<&str> {
+        let raw = match self {
+            Self::Arrow { group, .. }
+            | Self::Highlight { group, .. }
+            | Self::StepBadge { group, .. }
+            | Self::Callout { group, .. } => group.as_deref(),
+        };
+        raw.map(str::trim).filter(|s| !s.is_empty())
+    }
+
     /// Clamps all normalized coordinates into `[0.0, 1000.0]`, ensures non-empty IDs,
-    /// and repairs silently corrupted LaTeX control characters inside math spans.
+    /// normalizes optional groups, and repairs silently corrupted LaTeX control characters
+    /// inside math spans.
     pub fn sanitized(mut self) -> Self {
         match &mut self {
             Self::Arrow {
@@ -164,6 +208,7 @@ impl Annotation {
                 to,
                 curve,
                 thickness,
+                group,
                 ..
             } => {
                 if id.trim().is_empty() {
@@ -177,18 +222,23 @@ impl Annotation {
                 if let Some(t) = thickness {
                     *t = t.clamp(2.0, 16.0);
                 }
+                normalize_group(group);
             }
-            Self::Highlight { id, rect, .. } => {
+            Self::Highlight {
+                id, rect, group, ..
+            } => {
                 if id.trim().is_empty() {
                     *id = generate_id();
                 }
                 *rect = rect.clamped();
+                normalize_group(group);
             }
-            Self::StepBadge { id, at, .. } => {
+            Self::StepBadge { id, at, group, .. } => {
                 if id.trim().is_empty() {
                     *id = generate_id();
                 }
                 *at = at.clamped();
+                normalize_group(group);
             }
             Self::Callout {
                 id,
@@ -196,6 +246,7 @@ impl Annotation {
                 preferred_pos,
                 body_markdown,
                 width_px,
+                group,
                 ..
             } => {
                 if id.trim().is_empty() {
@@ -209,10 +260,67 @@ impl Annotation {
                     *w = (*w).clamp(220, 680);
                 }
                 *body_markdown = repair_corrupted_latex_in_math_spans(body_markdown);
+                normalize_group(group);
             }
         }
         self
     }
+}
+
+/// Returns all annotation IDs that should be dismissed for a pass-through click at normalized
+/// `(norm_x, norm_y)` coordinates (`0..1000`).
+///
+/// Only annotations with `dismiss_on_click == true` can trigger a hit. If any directly hit
+/// annotation belongs to a non-empty `group`, every annotation sharing that group is dismissed
+/// together (deduplicated, preserving annotation order).
+pub fn find_dismiss_ids_at(annotations: &[Annotation], norm_x: f64, norm_y: f64) -> Vec<String> {
+    if !norm_x.is_finite() || !norm_y.is_finite() {
+        return Vec::new();
+    }
+
+    let mut directly_hit_ids = std::collections::HashSet::<&str>::new();
+    let mut triggered_groups = std::collections::HashSet::<&str>::new();
+
+    for ann in annotations {
+        if !ann.dismiss_on_click() {
+            continue;
+        }
+        let hit = match ann {
+            Annotation::Highlight { rect, .. } => {
+                norm_x >= rect.x - 10.0
+                    && norm_x <= rect.x + rect.w + 10.0
+                    && norm_y >= rect.y - 10.0
+                    && norm_y <= rect.y + rect.h + 10.0
+            }
+            Annotation::Arrow { to, .. } => (norm_x - to.x).hypot(norm_y - to.y) <= 28.0,
+            Annotation::StepBadge { at, .. } => (norm_x - at.x).hypot(norm_y - at.y) <= 26.0,
+            Annotation::Callout {
+                anchor: Some(a), ..
+            } => (norm_x - a.x).hypot(norm_y - a.y) <= 28.0,
+            Annotation::Callout { anchor: None, .. } => false,
+        };
+        if hit {
+            directly_hit_ids.insert(ann.id());
+            if let Some(g) = ann.group() {
+                triggered_groups.insert(g);
+            }
+        }
+    }
+
+    if directly_hit_ids.is_empty() {
+        return Vec::new();
+    }
+
+    let mut seen = std::collections::HashSet::<&str>::new();
+    let mut result = Vec::new();
+    for ann in annotations {
+        let id = ann.id();
+        let in_triggered_group = ann.group().is_some_and(|g| triggered_groups.contains(g));
+        if (directly_hit_ids.contains(id) || in_triggered_group) && seen.insert(id) {
+            result.push(id.to_string());
+        }
+    }
+    result
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -225,7 +333,7 @@ pub enum AnnotationOp {
     Clear,
 }
 
-/// Structured output payload emitted by an LLM provider or demo scene.
+/// Structured output payload emitted by an MCP client or demo scene.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AnnotationBatch {
     #[serde(default)]
@@ -236,17 +344,6 @@ pub struct AnnotationBatch {
     pub remove_ids: Vec<String>,
     #[serde(default)]
     pub summary: Option<String>,
-    #[serde(default)]
-    pub suggested_mode: Option<CaptureMode>,
-    /// In Guide mode: true if the user completed the previously instructed step.
-    #[serde(default)]
-    pub step_completed: Option<bool>,
-    /// In Guide mode: true if the overarching goal is now fully achieved.
-    #[serde(default)]
-    pub guide_done: Option<bool>,
-    /// In Guide mode: concise 1-sentence instruction for the current step shown on screen.
-    #[serde(default)]
-    pub next_instruction: Option<String>,
 }
 
 #[derive(Debug, Error)]
@@ -674,21 +771,74 @@ pub struct OverlaySnapshot {
     pub surface_tone: SurfaceTone,
 }
 
-/// In-memory state store managing active annotations and patch semantics.
+fn normalize_workspace_id(ws: Option<String>) -> Option<String> {
+    ws.and_then(|raw| {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    })
+}
+
+#[derive(Debug, Clone)]
+struct StoredAnnotation {
+    annotation: Annotation,
+    workspace: Option<String>,
+}
+
+/// In-memory state store managing active annotations, workspace ownership, and patch semantics.
 #[derive(Debug, Default)]
 pub struct AnnotationStore {
-    annotations: Vec<Annotation>,
-    summary: Option<String>,
+    entries: Vec<StoredAnnotation>,
+    active_workspace: Option<String>,
+    summary_by_workspace: HashMap<Option<String>, String>,
     interactive: bool,
     revision: u64,
     surface_tone: SurfaceTone,
 }
 
 impl AnnotationStore {
+    fn is_visible_on_active(&self, entry: &StoredAnnotation) -> bool {
+        entry.workspace.is_none() || entry.workspace == self.active_workspace
+    }
+
+    fn has_visible_annotations(&self) -> bool {
+        self.entries.iter().any(|e| self.is_visible_on_active(e))
+    }
+
+    pub fn active_workspace(&self) -> Option<&str> {
+        self.active_workspace.as_deref()
+    }
+
+    /// Updates the currently active desktop workspace.
+    /// Returns `true` iff the active workspace actually changed (and bumps `revision`).
+    pub fn set_active_workspace(&mut self, ws: Option<String>) -> bool {
+        let normalized = normalize_workspace_id(ws);
+        if self.active_workspace == normalized {
+            return false;
+        }
+        self.active_workspace = normalized;
+        self.revision += 1;
+        true
+    }
+
+    pub fn visible_annotations(&self) -> Vec<Annotation> {
+        self.entries
+            .iter()
+            .filter(|e| self.is_visible_on_active(e))
+            .map(|e| e.annotation.clone())
+            .collect()
+    }
+
     pub fn snapshot(&self) -> OverlaySnapshot {
         OverlaySnapshot {
-            annotations: self.annotations.clone(),
-            summary: self.summary.clone(),
+            annotations: self.visible_annotations(),
+            summary: self
+                .summary_by_workspace
+                .get(&self.active_workspace)
+                .cloned(),
             interactive: self.interactive,
             revision: self.revision,
             surface_tone: self.surface_tone,
@@ -709,64 +859,232 @@ impl AnnotationStore {
         self.interactive
     }
 
-    pub fn apply_batch(&mut self, batch: AnnotationBatch) -> OverlaySnapshot {
+    pub fn apply_batch(
+        &mut self,
+        batch: AnnotationBatch,
+        target_workspace: Option<String>,
+    ) -> OverlaySnapshot {
+        let target_ws = normalize_workspace_id(target_workspace);
         match batch.op {
             AnnotationOp::ReplaceAll => {
-                self.annotations = batch
-                    .annotations
-                    .into_iter()
-                    .map(Annotation::sanitized)
-                    .collect();
-                self.summary = batch.summary;
+                self.entries.retain(|e| e.workspace != target_ws);
+                self.entries.extend(
+                    batch
+                        .annotations
+                        .into_iter()
+                        .map(Annotation::sanitized)
+                        .map(|annotation| StoredAnnotation {
+                            annotation,
+                            workspace: target_ws.clone(),
+                        }),
+                );
+                if let Some(summary) = batch.summary {
+                    self.summary_by_workspace.insert(target_ws, summary);
+                } else {
+                    self.summary_by_workspace.remove(&target_ws);
+                }
             }
             AnnotationOp::Upsert => {
                 for incoming in batch.annotations.into_iter().map(Annotation::sanitized) {
-                    if let Some(existing) = self
-                        .annotations
-                        .iter_mut()
-                        .find(|a| a.id() == incoming.id())
-                    {
-                        *existing = incoming;
+                    let existing_idx = self
+                        .entries
+                        .iter()
+                        .position(|e| {
+                            e.annotation.id() == incoming.id() && e.workspace == target_ws
+                        })
+                        .or_else(|| {
+                            self.entries
+                                .iter()
+                                .position(|e| e.annotation.id() == incoming.id())
+                        });
+                    if let Some(idx) = existing_idx {
+                        self.entries[idx].annotation = incoming;
+                        self.entries[idx].workspace = target_ws.clone();
                     } else {
-                        self.annotations.push(incoming);
+                        self.entries.push(StoredAnnotation {
+                            annotation: incoming,
+                            workspace: target_ws.clone(),
+                        });
                     }
                 }
                 if !batch.remove_ids.is_empty() {
-                    self.annotations
-                        .retain(|a| !batch.remove_ids.iter().any(|id| id == a.id()));
+                    self.entries
+                        .retain(|e| !batch.remove_ids.iter().any(|id| id == e.annotation.id()));
                 }
-                if batch.summary.is_some() {
-                    self.summary = batch.summary;
+                if let Some(summary) = batch.summary {
+                    self.summary_by_workspace.insert(target_ws, summary);
                 }
             }
             AnnotationOp::Remove => {
-                self.annotations
-                    .retain(|a| !batch.remove_ids.iter().any(|id| id == a.id()));
-                if batch.summary.is_some() {
-                    self.summary = batch.summary;
+                self.entries
+                    .retain(|e| !batch.remove_ids.iter().any(|id| id == e.annotation.id()));
+                if let Some(summary) = batch.summary {
+                    self.summary_by_workspace.insert(target_ws, summary);
+                } else if !self.has_visible_annotations() {
+                    self.summary_by_workspace.remove(&self.active_workspace);
                 }
             }
             AnnotationOp::Clear => {
-                self.annotations.clear();
-                self.summary = None;
+                self.entries.clear();
+                self.summary_by_workspace.clear();
             }
         }
         self.revision += 1;
         self.snapshot()
     }
 
+    /// Returns `true` iff at least one annotation visible on `active_workspace` has
+    /// `dismiss_on_click == true`.
+    pub fn has_dismiss_on_click(&self) -> bool {
+        self.entries
+            .iter()
+            .filter(|e| self.is_visible_on_active(e))
+            .any(|e| e.annotation.dismiss_on_click())
+    }
+
+    pub fn has_dismissable(&self) -> bool {
+        self.has_dismiss_on_click()
+    }
+
+    /// Hit-tests ONLY annotations visible on `active_workspace` at normalized `(norm_x, norm_y)`
+    /// coordinates, expands any triggered `group` within `active_workspace`, and removes them.
+    /// Returns `Some((dismissed_count, updated_snapshot))` if at least one annotation was removed.
+    pub fn dismiss_at(&mut self, norm_x: f64, norm_y: f64) -> Option<(usize, OverlaySnapshot)> {
+        let visible = self.visible_annotations();
+        let ids = find_dismiss_ids_at(&visible, norm_x, norm_y);
+        if ids.is_empty() {
+            return None;
+        }
+        let active_ws = self.active_workspace.clone();
+        let before = self.entries.len();
+        self.entries.retain(|e| {
+            let is_visible = e.workspace.is_none() || e.workspace == active_ws;
+            !(is_visible && ids.iter().any(|id| id == e.annotation.id()))
+        });
+        let removed = before.saturating_sub(self.entries.len());
+        if removed == 0 {
+            return None;
+        }
+        if !self.has_visible_annotations() {
+            self.summary_by_workspace.remove(&self.active_workspace);
+        }
+        self.revision += 1;
+        Some((removed, self.snapshot()))
+    }
+
     pub fn dismiss(&mut self, id: &str) -> OverlaySnapshot {
-        self.annotations.retain(|a| a.id() != id);
-        if self.annotations.is_empty() {
-            self.summary = None;
+        let active_ws = self.active_workspace.clone();
+        let has_visible_match = self.entries.iter().any(|e| {
+            (e.workspace.is_none() || e.workspace == active_ws) && e.annotation.id() == id
+        });
+        if has_visible_match {
+            self.entries.retain(|e| {
+                let is_visible = e.workspace.is_none() || e.workspace == active_ws;
+                !(is_visible && e.annotation.id() == id)
+            });
+        } else {
+            self.entries.retain(|e| e.annotation.id() != id);
+        }
+        if !self.has_visible_annotations() {
+            self.summary_by_workspace.remove(&self.active_workspace);
         }
         self.revision += 1;
         self.snapshot()
     }
 
+    /// Removes all annotations matching `ids`. Returns `Some(snapshot)` only if at least one
+    /// annotation was actually removed.
+    pub fn dismiss_ids(&mut self, ids: &[String]) -> Option<OverlaySnapshot> {
+        if ids.is_empty() {
+            return None;
+        }
+        let active_ws = self.active_workspace.clone();
+        let has_visible_match = self.entries.iter().any(|e| {
+            (e.workspace.is_none() || e.workspace == active_ws)
+                && ids.iter().any(|id| id == e.annotation.id())
+        });
+        let before = self.entries.len();
+        if has_visible_match {
+            self.entries.retain(|e| {
+                let is_visible = e.workspace.is_none() || e.workspace == active_ws;
+                !(is_visible && ids.iter().any(|id| id == e.annotation.id()))
+            });
+        } else {
+            self.entries
+                .retain(|e| !ids.iter().any(|id| id == e.annotation.id()));
+        }
+        if self.entries.len() == before {
+            return None;
+        }
+        if !self.has_visible_annotations() {
+            self.summary_by_workspace.remove(&self.active_workspace);
+        }
+        self.revision += 1;
+        Some(self.snapshot())
+    }
+
+    /// Dismisses `id`; if the target annotation has `dismiss_on_click == true` and a non-empty
+    /// `group`, dismisses every annotation sharing that group within the same visibility scope.
+    /// Returns `true` if at least one annotation was removed.
+    pub fn dismiss_annotation_or_group(&mut self, id: &str) -> bool {
+        let target_info = self
+            .entries
+            .iter()
+            .find(|e| self.is_visible_on_active(e) && e.annotation.id() == id)
+            .or_else(|| self.entries.iter().find(|e| e.annotation.id() == id))
+            .map(|e| {
+                let visible_scope = self.is_visible_on_active(e);
+                let target_ws = e.workspace.clone();
+                let group = if e.annotation.dismiss_on_click() {
+                    e.annotation.group().map(str::to_string)
+                } else {
+                    None
+                };
+                (visible_scope, target_ws, group)
+            });
+
+        let Some((visible_scope, target_ws, group_to_dismiss)) = target_info else {
+            return false;
+        };
+
+        let active_ws = self.active_workspace.clone();
+        let before = self.entries.len();
+        if let Some(group) = group_to_dismiss {
+            self.entries.retain(|e| {
+                let in_scope = if visible_scope {
+                    e.workspace.is_none() || e.workspace == active_ws
+                } else {
+                    e.workspace == target_ws
+                };
+                if !in_scope {
+                    return true;
+                }
+                e.annotation.id() != id && e.annotation.group() != Some(group.as_str())
+            });
+        } else {
+            self.entries.retain(|e| {
+                let in_scope = if visible_scope {
+                    e.workspace.is_none() || e.workspace == active_ws
+                } else {
+                    e.workspace == target_ws
+                };
+                !(in_scope && e.annotation.id() == id)
+            });
+        }
+
+        let changed = self.entries.len() != before;
+        if changed {
+            if !self.has_visible_annotations() {
+                self.summary_by_workspace.remove(&self.active_workspace);
+            }
+            self.revision += 1;
+        }
+        changed
+    }
+
     pub fn clear(&mut self) -> OverlaySnapshot {
-        self.annotations.clear();
-        self.summary = None;
+        self.entries.clear();
+        self.summary_by_workspace.clear();
         self.revision += 1;
         self.snapshot()
     }
@@ -814,48 +1132,52 @@ mod tests {
     #[test]
     fn upsert_updates_in_place_and_removes_ids() {
         let mut store = AnnotationStore::default();
-        store.apply_batch(AnnotationBatch {
-            op: AnnotationOp::ReplaceAll,
-            annotations: vec![
-                Annotation::StepBadge {
-                    id: "s1".into(),
-                    at: NormalizedPoint::new(100.0, 200.0),
-                    step: 1,
-                    label: Some("Open Settings".into()),
-                    color: AnnotationColor::Amber,
-                },
-                Annotation::StepBadge {
-                    id: "s2".into(),
-                    at: NormalizedPoint::new(300.0, 400.0),
-                    step: 2,
-                    label: Some("Toggle Switch".into()),
-                    color: AnnotationColor::Cyan,
-                },
-            ],
-            remove_ids: vec![],
-            summary: Some("Initial".into()),
-            suggested_mode: None,
-            step_completed: None,
-            guide_done: None,
-            next_instruction: None,
-        });
+        store.apply_batch(
+            AnnotationBatch {
+                op: AnnotationOp::ReplaceAll,
+                annotations: vec![
+                    Annotation::StepBadge {
+                        id: "s1".into(),
+                        at: NormalizedPoint::new(100.0, 200.0),
+                        step: 1,
+                        label: Some("Open Settings".into()),
+                        color: AnnotationColor::Amber,
+                        dismiss_on_click: false,
+                        group: None,
+                    },
+                    Annotation::StepBadge {
+                        id: "s2".into(),
+                        at: NormalizedPoint::new(300.0, 400.0),
+                        step: 2,
+                        label: Some("Toggle Switch".into()),
+                        color: AnnotationColor::Cyan,
+                        dismiss_on_click: false,
+                        group: None,
+                    },
+                ],
+                remove_ids: vec![],
+                summary: Some("Initial".into()),
+            },
+            None,
+        );
 
-        let snap = store.apply_batch(AnnotationBatch {
-            op: AnnotationOp::Upsert,
-            annotations: vec![Annotation::StepBadge {
-                id: "s2".into(),
-                at: NormalizedPoint::new(320.0, 410.0),
-                step: 2,
-                label: Some("Done!".into()),
-                color: AnnotationColor::Emerald,
-            }],
-            remove_ids: vec!["s1".into()],
-            summary: Some("Updated".into()),
-            suggested_mode: Some(CaptureMode::Guide),
-            step_completed: None,
-            guide_done: None,
-            next_instruction: None,
-        });
+        let snap = store.apply_batch(
+            AnnotationBatch {
+                op: AnnotationOp::Upsert,
+                annotations: vec![Annotation::StepBadge {
+                    id: "s2".into(),
+                    at: NormalizedPoint::new(320.0, 410.0),
+                    step: 2,
+                    label: Some("Done!".into()),
+                    color: AnnotationColor::Emerald,
+                    dismiss_on_click: false,
+                    group: None,
+                }],
+                remove_ids: vec!["s1".into()],
+                summary: Some("Updated".into()),
+            },
+            None,
+        );
 
         assert_eq!(snap.annotations.len(), 1);
         assert_eq!(snap.annotations[0].id(), "s2");
@@ -999,5 +1321,252 @@ mod tests {
             assert!(uuid::Uuid::parse_str(ann.id()).is_ok());
         }
         assert_ne!(batch.annotations[0].id(), batch.annotations[1].id());
+    }
+
+    #[test]
+    fn find_dismiss_ids_at_hits_all_four_kinds_respects_padding_and_expands_groups() {
+        let annotations = vec![
+            // Step 1 group: highlight + arrow + step_badge
+            Annotation::Highlight {
+                id: "s1-hl".into(),
+                rect: NormalizedRect {
+                    x: 200.0,
+                    y: 300.0,
+                    w: 100.0,
+                    h: 50.0,
+                },
+                shape: HighlightShape::Box,
+                label: None,
+                color: AnnotationColor::Amber,
+                dismiss_on_click: true,
+                group: Some("step-1".into()),
+            },
+            Annotation::Arrow {
+                id: "s1-arrow".into(),
+                from: NormalizedPoint::new(100.0, 150.0),
+                to: NormalizedPoint::new(420.0, 320.0),
+                label: None,
+                color: AnnotationColor::Amber,
+                curve: None,
+                thickness: None,
+                pulse_target: true,
+                dismiss_on_click: true,
+                group: Some("step-1".into()),
+            },
+            Annotation::StepBadge {
+                id: "s1-badge".into(),
+                at: NormalizedPoint::new(500.0, 300.0),
+                step: 1,
+                label: None,
+                color: AnnotationColor::Amber,
+                dismiss_on_click: false, // sibling in step-1 still dismissed via group expansion
+                group: Some("step-1".into()),
+            },
+            // Step 2 group: should stay untouched when step 1 is clicked
+            Annotation::Highlight {
+                id: "s2-hl".into(),
+                rect: NormalizedRect {
+                    x: 700.0,
+                    y: 600.0,
+                    w: 120.0,
+                    h: 40.0,
+                },
+                shape: HighlightShape::Box,
+                label: None,
+                color: AnnotationColor::Cyan,
+                dismiss_on_click: true,
+                group: Some("step-2".into()),
+            },
+            // Standalone dismissable badge
+            Annotation::StepBadge {
+                id: "solo-badge".into(),
+                at: NormalizedPoint::new(600.0, 200.0),
+                step: 3,
+                label: None,
+                color: AnnotationColor::Emerald,
+                dismiss_on_click: true,
+                group: None,
+            },
+            // Dismissable callout with anchor
+            Annotation::Callout {
+                id: "anchor-callout".into(),
+                anchor: Some(NormalizedPoint::new(820.0, 250.0)),
+                preferred_pos: NormalizedPoint::new(850.0, 120.0),
+                title: None,
+                body_markdown: "Anchor note".into(),
+                color: AnnotationColor::Violet,
+                width_px: None,
+                dismiss_on_click: true,
+                group: None,
+            },
+            // Persistent highlight (dismiss_on_click: false) must NEVER trigger a hit
+            Annotation::Highlight {
+                id: "persistent-hl".into(),
+                rect: NormalizedRect {
+                    x: 50.0,
+                    y: 700.0,
+                    w: 120.0,
+                    h: 60.0,
+                },
+                shape: HighlightShape::Box,
+                label: None,
+                color: AnnotationColor::Coral,
+                dismiss_on_click: false,
+                group: Some("persistent".into()),
+            },
+        ];
+
+        // 1) Highlight hit inside 10.0 padding (rect x=200..300, y=300..350 -> x=190, y=360 is on pad edge)
+        // Expands to entire step-1 group in order while keeping step-2 intact.
+        assert_eq!(
+            find_dismiss_ids_at(&annotations, 190.0, 360.0),
+            vec!["s1-hl", "s1-arrow", "s1-badge"]
+        );
+
+        // Just outside 10.0 padding -> miss
+        assert!(find_dismiss_ids_at(&annotations, 189.9, 325.0).is_empty());
+
+        // 2) Arrow tip hit within 28.0 Euclidean distance -> expands step-1 group
+        assert_eq!(
+            find_dismiss_ids_at(&annotations, 420.0 + 28.0, 320.0),
+            vec!["s1-hl", "s1-arrow", "s1-badge"]
+        );
+        // Arrow tip miss at 28.1 and arrow tail (`from`) must not hit
+        assert!(find_dismiss_ids_at(&annotations, 420.0 + 28.1, 320.0).is_empty());
+        assert!(find_dismiss_ids_at(&annotations, 100.0, 150.0).is_empty());
+
+        // 3) StepBadge hit within 26.0 Euclidean distance
+        assert_eq!(
+            find_dismiss_ids_at(&annotations, 600.0, 226.0),
+            vec!["solo-badge"]
+        );
+        assert!(find_dismiss_ids_at(&annotations, 600.0, 226.1).is_empty());
+
+        // Sibling badge with dismiss_on_click: false cannot trigger step-1 directly
+        assert!(find_dismiss_ids_at(&annotations, 500.0, 300.0).is_empty());
+
+        // 4) Callout anchor hit within 28.0 Euclidean distance
+        assert_eq!(
+            find_dismiss_ids_at(&annotations, 820.0, 278.0),
+            vec!["anchor-callout"]
+        );
+        assert!(find_dismiss_ids_at(&annotations, 820.0, 278.1).is_empty());
+
+        // 5) Persistent annotation (dismiss_on_click: false) is never dismissed
+        assert!(find_dismiss_ids_at(&annotations, 110.0, 730.0).is_empty());
+
+        // 6) Miss in empty space & non-finite coordinates
+        assert!(find_dismiss_ids_at(&annotations, 950.0, 950.0).is_empty());
+        assert!(find_dismiss_ids_at(&annotations, f64::NAN, 325.0).is_empty());
+        assert!(find_dismiss_ids_at(&annotations, 250.0, f64::INFINITY).is_empty());
+    }
+
+    #[test]
+    fn dismiss_annotation_or_group_handles_grouped_and_single_targets() {
+        let mut store = AnnotationStore::default();
+        store.apply_batch(
+            AnnotationBatch {
+                op: AnnotationOp::ReplaceAll,
+                annotations: vec![
+                    Annotation::Highlight {
+                        id: "g1-hl".into(),
+                        rect: NormalizedRect {
+                            x: 100.0,
+                            y: 100.0,
+                            w: 80.0,
+                            h: 40.0,
+                        },
+                        shape: HighlightShape::Box,
+                        label: None,
+                        color: AnnotationColor::Amber,
+                        dismiss_on_click: true,
+                        group: Some("step-1".into()),
+                    },
+                    Annotation::StepBadge {
+                        id: "g1-sb".into(),
+                        at: NormalizedPoint::new(95.0, 95.0),
+                        step: 1,
+                        label: None,
+                        color: AnnotationColor::Amber,
+                        dismiss_on_click: true,
+                        group: Some("step-1".into()),
+                    },
+                    Annotation::Highlight {
+                        id: "g2-hl".into(),
+                        rect: NormalizedRect {
+                            x: 400.0,
+                            y: 400.0,
+                            w: 80.0,
+                            h: 40.0,
+                        },
+                        shape: HighlightShape::Box,
+                        label: None,
+                        color: AnnotationColor::Cyan,
+                        dismiss_on_click: false,
+                        group: Some("step-2".into()),
+                    },
+                    Annotation::StepBadge {
+                        id: "g2-sb".into(),
+                        at: NormalizedPoint::new(395.0, 395.0),
+                        step: 2,
+                        label: None,
+                        color: AnnotationColor::Cyan,
+                        dismiss_on_click: false,
+                        group: Some("step-2".into()),
+                    },
+                ],
+                remove_ids: vec![],
+                summary: Some("Steps".into()),
+            },
+            None,
+        );
+
+        assert!(store.has_dismissable());
+
+        // Dismissing a dismiss_on_click + grouped target removes the entire group
+        assert!(store.dismiss_annotation_or_group("g1-sb"));
+        assert!(!store.has_dismissable());
+        let visible = store.visible_annotations();
+        let remaining: Vec<&str> = visible.iter().map(Annotation::id).collect();
+        assert_eq!(remaining, vec!["g2-hl", "g2-sb"]);
+
+        // Dismissing a non-dismiss_on_click target removes only that single ID
+        assert!(store.dismiss_annotation_or_group("g2-sb"));
+        let visible_after = store.visible_annotations();
+        let remaining_after: Vec<&str> = visible_after.iter().map(Annotation::id).collect();
+        assert_eq!(remaining_after, vec!["g2-hl"]);
+
+        // Unknown ID returns false without mutating revision
+        let rev_before = store.snapshot().revision;
+        assert!(!store.dismiss_annotation_or_group("does-not-exist"));
+        assert_eq!(store.snapshot().revision, rev_before);
+    }
+
+    #[test]
+    fn parse_batch_defaults_dismiss_on_click_false_and_normalizes_group() {
+        let raw = r#"{
+          "op": "replace_all",
+          "annotations": [
+            {
+              "kind": "highlight",
+              "id": "h1",
+              "rect": { "x": 100, "y": 100, "w": 50, "h": 30 },
+              "dismiss_on_click": true,
+              "group": "  step-1  "
+            },
+            {
+              "kind": "callout",
+              "id": "c1",
+              "preferred_pos": { "x": 400, "y": 400 },
+              "body_markdown": "Note",
+              "group": "   "
+            }
+          ]
+        }"#;
+        let batch = parse_batch_lenient(raw).expect("should parse");
+        assert!(batch.annotations[0].dismiss_on_click());
+        assert_eq!(batch.annotations[0].group(), Some("step-1"));
+        assert!(!batch.annotations[1].dismiss_on_click());
+        assert_eq!(batch.annotations[1].group(), None);
     }
 }

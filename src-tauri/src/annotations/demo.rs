@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 use super::schema::{
-    Annotation, AnnotationBatch, AnnotationColor, AnnotationOp, CaptureMode, HighlightShape,
-    NormalizedPoint, NormalizedRect,
+    Annotation, AnnotationBatch, AnnotationColor, AnnotationOp, HighlightShape, NormalizedPoint,
+    NormalizedRect,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,10 +18,6 @@ pub fn build_demo_scene(scene: DemoScene) -> AnnotationBatch {
         DemoScene::UiWalkthrough => AnnotationBatch {
             op: AnnotationOp::ReplaceAll,
             summary: Some("Demo: 2-Step Settings Walkthrough".into()),
-            suggested_mode: Some(CaptureMode::Guide),
-            step_completed: None,
-            guide_done: None,
-            next_instruction: None,
             remove_ids: vec![],
             annotations: vec![
                 Annotation::Highlight {
@@ -35,6 +31,8 @@ pub fn build_demo_scene(scene: DemoScene) -> AnnotationBatch {
                     shape: HighlightShape::Box,
                     label: None,
                     color: AnnotationColor::Amber,
+                    dismiss_on_click: true,
+                    group: Some("demo-step-1".into()),
                 },
                 Annotation::Arrow {
                     id: "demo-arrow-1".into(),
@@ -45,6 +43,8 @@ pub fn build_demo_scene(scene: DemoScene) -> AnnotationBatch {
                     curve: Some(-0.22),
                     thickness: Some(6.5),
                     pulse_target: true,
+                    dismiss_on_click: true,
+                    group: Some("demo-step-1".into()),
                 },
                 Annotation::StepBadge {
                     id: "demo-step-1".into(),
@@ -52,6 +52,8 @@ pub fn build_demo_scene(scene: DemoScene) -> AnnotationBatch {
                     step: 1,
                     label: None,
                     color: AnnotationColor::Amber,
+                    dismiss_on_click: true,
+                    group: Some("demo-step-1".into()),
                 },
                 Annotation::Highlight {
                     id: "demo-circle-2".into(),
@@ -64,6 +66,8 @@ pub fn build_demo_scene(scene: DemoScene) -> AnnotationBatch {
                     shape: HighlightShape::Circle,
                     label: None,
                     color: AnnotationColor::Cyan,
+                    dismiss_on_click: true,
+                    group: Some("demo-step-2".into()),
                 },
                 Annotation::Arrow {
                     id: "demo-arrow-2".into(),
@@ -74,6 +78,8 @@ pub fn build_demo_scene(scene: DemoScene) -> AnnotationBatch {
                     curve: Some(0.24),
                     thickness: Some(6.5),
                     pulse_target: true,
+                    dismiss_on_click: true,
+                    group: Some("demo-step-2".into()),
                 },
                 Annotation::StepBadge {
                     id: "demo-step-2".into(),
@@ -81,6 +87,8 @@ pub fn build_demo_scene(scene: DemoScene) -> AnnotationBatch {
                     step: 2,
                     label: None,
                     color: AnnotationColor::Cyan,
+                    dismiss_on_click: true,
+                    group: Some("demo-step-2".into()),
                 },
                 Annotation::Callout {
                     id: "demo-tip-ui".into(),
@@ -91,16 +99,14 @@ pub fn build_demo_scene(scene: DemoScene) -> AnnotationBatch {
                         .into(),
                     color: AnnotationColor::Emerald,
                     width_px: Some(330),
+                    dismiss_on_click: false,
+                    group: None,
                 },
             ],
         },
         DemoScene::PdfMathDerivation => AnnotationBatch {
             op: AnnotationOp::ReplaceAll,
             summary: Some("Lightboard Demo: Fine-Structure Constant & Derivation".into()),
-            suggested_mode: Some(CaptureMode::Ask),
-            step_completed: None,
-            guide_done: None,
-            next_instruction: None,
             remove_ids: vec![],
             annotations: vec![
                 Annotation::Highlight {
@@ -114,6 +120,8 @@ pub fn build_demo_scene(scene: DemoScene) -> AnnotationBatch {
                     shape: HighlightShape::Circle,
                     label: Some("Dimensionless!".into()),
                     color: AnnotationColor::Cyan,
+                    dismiss_on_click: false,
+                    group: None,
                 },
                 Annotation::Arrow {
                     id: "demo-math-arrow".into(),
@@ -124,6 +132,8 @@ pub fn build_demo_scene(scene: DemoScene) -> AnnotationBatch {
                     curve: Some(-0.22),
                     thickness: Some(6.5),
                     pulse_target: true,
+                    dismiss_on_click: false,
+                    group: None,
                 },
                 Annotation::Callout {
                     id: "demo-math-card".into(),
@@ -139,6 +149,8 @@ pub fn build_demo_scene(scene: DemoScene) -> AnnotationBatch {
                     .into(),
                     color: AnnotationColor::Emerald,
                     width_px: Some(450),
+                    dismiss_on_click: false,
+                    group: None,
                 },
             ],
         },

@@ -13,21 +13,6 @@
     "macOSPrivateApi": true,
     "windows": [
       {
-        "label": "prompt-bar",
-        "title": "Overmark",
-        "url": "index.html",
-        "width": 790,
-        "height": 146,
-        "resizable": false,
-        "decorations": false,
-        "transparent": true,
-        "alwaysOnTop": true,
-        "shadow": false,
-        "skipTaskbar": true,
-        "visible": false,
-        "center": false
-      },
-      {
         "label": "overlay",
         "title": "Overmark Overlay",
         "url": "overlay.html",

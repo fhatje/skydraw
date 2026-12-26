@@ -1,7 +1,7 @@
 {
   "name": "overmark",
   "version": "0.1.0",
-  "description": "Lightweight MIT open-source desktop companion that sees your screen and draws arrows, highlights, and math derivations right over it.",
+  "description": "Let AI show what it means, not just describe it. Overmark enables your AI to draw and write directly on your screen.",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -17,7 +17,6 @@
   },
   "dependencies": {
     "@fontsource/caveat": "^5.3.1",
-    "@fontsource/kalam": "^5.3.1",
     "@tauri-apps/api": "^2.5.0",
     "katex": "^0.16.22",
     "lucide-react": "^0.511.0",

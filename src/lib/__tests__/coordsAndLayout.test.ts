@@ -8,7 +8,6 @@ import {
   nearestEdgePoint,
   overlapArea,
   pointObstacle,
-  promptBarSafeRect,
   resolveCalloutRect,
   resolveFloatingLabelRect,
   snapArrowTipToHighlightEdge,
@@ -142,11 +141,11 @@ describe("callout collision avoidance", () => {
     expect(dist).toBeLessThanOrEqual(240);
   });
 
-  it("keeps floating labels clear of promptBarSafeRect including rotation clearance", () => {
+  it("allows annotations in the top-center viewport area while respecting clean viewport margins", () => {
     const viewport = { width: 1440, height: 900 };
-    const promptSafe = promptBarSafeRect(viewport);
-    const placed = resolveFloatingLabelRect({
-      preferredCenter: { x: 720, y: 120 },
+
+    const label = resolveFloatingLabelRect({
+      preferredCenter: { x: 720, y: 64 },
       width: 240,
       height: 44,
       viewport,
@@ -154,14 +153,26 @@ describe("callout collision avoidance", () => {
       softObstacles: [],
     });
 
-    expect(overlapArea(placed, promptSafe)).toBe(0);
-    // Placed below the prompt bar with >= 10px clearance for rotation
-    expect(placed.y).toBeGreaterThanOrEqual(promptSafe.y + promptSafe.h + 10);
+    // Top-center is free (no legacy 172px prompt-bar dead zone), clamped to clean 20px margin
+    expect(label.y).toBeGreaterThanOrEqual(20);
+    expect(label.y).toBeLessThan(80);
+    expect(label.x).toBeGreaterThanOrEqual(20);
+    expect(label.x + label.w).toBeLessThanOrEqual(viewport.width - 20);
+
+    const card = resolveCalloutRect({
+      preferred: { x: 540, y: 36 },
+      width: 360,
+      estimatedHeight: 160,
+      viewport,
+      obstacles: [],
+    });
+    expect(card.y).toBe(36);
+    expect(card.x).toBe(540);
   });
 });
 
 describe("annotation schema validation", () => {
-  it("accepts a mixed batch with arrow and KaTeX callout", () => {
+  it("accepts a mixed batch with arrow and KaTeX callout and defaults dismiss_on_click", () => {
     const parsed = AnnotationBatchSchema.parse({
       op: "replace_all",
       annotations: [
@@ -172,6 +183,8 @@ describe("annotation schema validation", () => {
           to: { x: 350, y: 240 },
           label: "Click checkbox",
           color: "amber",
+          dismiss_on_click: true,
+          group: "step-1",
         },
         {
           kind: "callout",
@@ -184,6 +197,10 @@ describe("annotation schema validation", () => {
       ],
     });
     expect(parsed.annotations).toHaveLength(2);
+    expect(parsed.annotations[0]?.dismiss_on_click).toBe(true);
+    expect(parsed.annotations[0]?.group).toBe("step-1");
+    expect(parsed.annotations[1]?.dismiss_on_click).toBe(false);
+    expect(parsed.annotations[1]?.group).toBeUndefined();
   });
 });
 
@@ -192,19 +209,29 @@ describe("lightboard sketch geometry", () => {
     const a1 = sketchArrow({ x: 100, y: 120 }, { x: 420, y: 310 }, 0.2, "arrow-1");
     const a2 = sketchArrow({ x: 100, y: 120 }, { x: 420, y: 310 }, 0.2, "arrow-1");
     expect(a1.shaftPath).toBe(a2.shaftPath);
+    expect(a1.shaftSecondaryPath).toBe(a2.shaftSecondaryPath);
+    expect(a1.shaftSecondaryPath).not.toBe(a1.shaftPath);
     expect(a1.wingLeftPath).toMatch(/^M 420\.0 310\.0 Q /);
     expect(a1.wingRightPath).toMatch(/^M 420\.0 310\.0 Q /);
+    expect(a1.wingLeftSecondaryPath.startsWith("M ")).toBe(true);
+    expect(a1.wingRightSecondaryPath.startsWith("M ")).toBe(true);
 
     const circle = sketchCircle({ x: 200, y: 200, w: 160, h: 70 }, "c-1");
-    expect(circle.path.startsWith("M ")).toBe(true);
+    expect(circle.path).toBe(circle.primaryPath);
+    expect(circle.primaryPath).toMatch(/^M .* C /);
+    expect(circle.secondaryPath).toMatch(/^M .* C /);
+    expect(circle.secondaryPath).not.toBe(circle.primaryPath);
     expect(circle.length).toBeGreaterThan(200);
 
     const box = sketchBox({ x: 100, y: 100, w: 120, h: 50 }, "b-1");
-    expect(box.path.startsWith("M ")).toBe(true);
+    expect(box.path).toBe(box.primaryPath);
+    expect(box.primaryPath).toMatch(/^M .* C /);
+    expect(box.secondaryPath).toMatch(/^M .* C /);
+    expect(box.secondaryPath).not.toBe(box.primaryPath);
 
     const ul = sketchUnderline({ x: 100, y: 200, w: 180, h: 30 }, "u-1");
-    expect(ul.primaryPath.startsWith("M ")).toBe(true);
-    expect(ul.secondaryPath.startsWith("M ")).toBe(true);
+    expect(ul.primaryPath).toMatch(/^M .* C /);
+    expect(ul.secondaryPath).toMatch(/^M .* C /);
   });
 });
 
@@ -297,6 +324,7 @@ describe("StepBadgeOverlay viewport safety", () => {
           step: 1,
           label: "Links am Rand",
           color: "amber",
+          dismiss_on_click: false,
         },
         viewport,
       })
@@ -315,6 +343,7 @@ describe("StepBadgeOverlay viewport safety", () => {
           step: 2,
           label: "Rechts am Rand",
           color: "cyan",
+          dismiss_on_click: false,
         },
         viewport,
       })
@@ -322,5 +351,26 @@ describe("StepBadgeOverlay viewport safety", () => {
     // cx = clamp(1425.6, 30, 1410) = 1410 -> left = 1388px, label flips to left side via right-[52px]
     expect(rightHtml).toContain("left:1388px");
     expect(rightHtml).toContain("right-[52px]");
+    // Outer wrapper must never hold sw-write or clip label inside h-11 w-11
+    expect(leftHtml).toMatch(/^<div class="pointer-events-none absolute overflow-visible"/);
+    expect(leftHtml).not.toContain("Klicken zum Abhaken");
+
+    const dismissableHtml = renderToStaticMarkup(
+      createElement(StepBadgeOverlay, {
+        annotation: {
+          kind: "step_badge",
+          id: "sb-click",
+          at: { x: 300, y: 300 },
+          step: 3,
+          label: "Festsetzen",
+          color: "emerald",
+          dismiss_on_click: true,
+        },
+        viewport,
+      })
+    );
+    expect(dismissableHtml).toContain("pointer-events-auto cursor-pointer");
+    expect(dismissableHtml).toContain("Klicken zum Abhaken");
+    expect(dismissableHtml).toContain("Festsetzen");
   });
 });

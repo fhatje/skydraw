@@ -47,16 +47,6 @@ export function pointObstacle(
   };
 }
 
-export function promptBarSafeRect(viewport: ViewportSize): PixelRect {
-  const w = Math.min(820, viewport.width - 32);
-  return {
-    x: (viewport.width - w) / 2,
-    y: 0,
-    w,
-    h: 172,
-  };
-}
-
 export function overlapArea(a: PixelRect, b: PixelRect): number {
   const xOverlap = Math.max(
     0,
@@ -96,7 +86,7 @@ function rectCenter(r: PixelRect): PixelPoint {
 /**
  * Places a callout note strictly inside the viewport, spreading notes intelligently
  * into open screen space while strictly avoiding marked targets, arrow tips, highlights,
- * step badges, the floating prompt bar, and other notes.
+ * step badges, and other notes.
  */
 export function resolveCalloutRect(input: CalloutPlacementInput): PixelRect {
   const {
@@ -119,7 +109,7 @@ export function resolveCalloutRect(input: CalloutPlacementInput): PixelRect {
     margin
   );
 
-  const hardObstacles = [...obstacles, promptBarSafeRect(viewport)];
+  const hardObstacles = obstacles;
 
   const scoreRect = (rect: PixelRect): number => {
     const hardOverlap = hardObstacles.reduce(
@@ -205,7 +195,7 @@ export function resolveCalloutRect(input: CalloutPlacementInput): PixelRect {
   const usableW = Math.max(1, viewport.width - w - margin * 2);
   const usableH = Math.max(1, viewport.height - h - margin * 2);
   const cols = [0, 0.25, 0.5, 0.75, 1];
-  const rows = [0.16, 0.42, 0.7, 1];
+  const rows = [0.05, 0.35, 0.68, 1];
   for (const rx of cols) {
     for (const ry of rows) {
       candidates.push(
@@ -235,7 +225,7 @@ export function resolveCalloutRect(input: CalloutPlacementInput): PixelRect {
 
 /**
  * Places a floating handwritten arrow/highlight label strictly inside the viewport
- * and clear of all marked targets, prompt bar, callouts, and other labels.
+ * and clear of all marked targets, callouts, and other labels.
  */
 export function resolveFloatingLabelRect(
   input: LabelPlacementInput
@@ -261,9 +251,7 @@ export function resolveFloatingLabelRect(
     );
 
   const base = topLeftFromCenter(preferredCenter.x, preferredCenter.y);
-  // Reserve ~10px extra clearance around the prompt bar so slightly rotated labels never clip it
-  const promptSafe = inflateRect(promptBarSafeRect(viewport), 10);
-  const hard = [...targetObstacles, promptSafe];
+  const hard = targetObstacles;
 
   const score = (rect: PixelRect) => {
     const hardOv = hard.reduce((acc, o) => acc + overlapArea(rect, o), 0);
@@ -306,7 +294,7 @@ export function resolveFloatingLabelRect(
 
   // Only flank obstacles that actually intersect or sit within 160px of preferredCenter,
   // preventing labels from teleporting across the screen to distant targets.
-  const nearbyObstacles = [...targetObstacles, ...softObstacles, promptSafe].filter(
+  const nearbyObstacles = [...targetObstacles, ...softObstacles].filter(
     (obs) => pointToRectDistance(preferredCenter, obs) <= 160
   );
   for (const obs of nearbyObstacles) {

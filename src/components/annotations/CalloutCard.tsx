@@ -2,6 +2,7 @@ import { Check, Copy, GripHorizontal, X } from "lucide-react";
 import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
+  useId,
   useState,
 } from "react";
 
@@ -47,35 +48,83 @@ export function CalloutLeaderLine({
         "--sw-delay": `${order * 150 + 180}ms`,
       } as CSSProperties);
 
+  const padX = Math.min(edge.x, anchorPx.x) - 32;
+  const padY = Math.min(edge.y, anchorPx.y) - 32;
+  const padW = Math.max(64, Math.abs(anchorPx.x - edge.x) + 64);
+  const padH = Math.max(64, Math.abs(anchorPx.y - edge.y) + 64);
+
+  if (isLight) {
+    return (
+      <g>
+        <path
+          d={geom.shaftPath}
+          fill="none"
+          stroke={palette.contrastHalo}
+          strokeWidth={5.5}
+          strokeDasharray="10 8"
+          strokeLinecap="round"
+          opacity={0.88}
+          style={{ filter: "blur(1.2px)" }}
+        />
+        <path
+          d={geom.shaftPath}
+          fill="none"
+          stroke={palette.neon}
+          strokeWidth={2.8}
+          strokeDasharray="10 8"
+          strokeLinecap="round"
+          style={style}
+        />
+        <circle
+          cx={anchorPx.x}
+          cy={anchorPx.y}
+          r={5}
+          fill="#ffffff"
+          stroke={palette.neon}
+          strokeWidth={2.6}
+          style={{ filter: palette.svgGlowFilter }}
+        />
+      </g>
+    );
+  }
+
   return (
     <g>
+      <g filter={`url(#${palette.svgFilterId})`}>
+        <rect
+          x={padX}
+          y={padY}
+          width={padW}
+          height={padH}
+          fill="rgba(0,0,0,0)"
+        />
+        <path
+          d={geom.shaftPath}
+          fill="none"
+          stroke={palette.neon}
+          strokeWidth={2.8}
+          strokeDasharray="10 8"
+          strokeLinecap="round"
+          style={style}
+        />
+        <circle
+          cx={anchorPx.x}
+          cy={anchorPx.y}
+          r={5}
+          fill={palette.core}
+          stroke={palette.neon}
+          strokeWidth={2.6}
+        />
+      </g>
       <path
         d={geom.shaftPath}
         fill="none"
-        stroke={palette.contrastHalo}
-        strokeWidth={isLight ? 5.5 : 7}
+        stroke={palette.core}
+        strokeWidth={1.0}
         strokeDasharray="10 8"
         strokeLinecap="round"
-        opacity={isLight ? 0.85 : 0.38}
-        style={{ filter: isLight ? "blur(1.2px)" : "blur(2.5px)" }}
-      />
-      <path
-        d={geom.shaftPath}
-        fill="none"
-        stroke={palette.neon}
-        strokeWidth={2.6}
-        strokeDasharray="10 8"
-        strokeLinecap="round"
-        style={{ ...style, filter: palette.svgGlowFilter }}
-      />
-      <circle
-        cx={anchorPx.x}
-        cy={anchorPx.y}
-        r={5}
-        fill={isLight ? "#ffffff" : palette.core}
-        stroke={palette.neon}
-        strokeWidth={2.5}
-        style={{ filter: palette.svgGlowFilter }}
+        opacity={0.85}
+        style={style}
       />
     </g>
   );
@@ -109,6 +158,9 @@ export function CalloutCard({
   surfaceTone = "dark",
 }: CardProps) {
   const [copied, setCopied] = useState(false);
+  const rawId = useId();
+  const underlineFilterId = `sw-callout-neon-${rawId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
+
   const palette = getPalette(annotation.color, surfaceTone);
   const isLight = surfaceTone === "light";
   const backdropClass = isLight
@@ -125,13 +177,13 @@ export function CalloutCard({
     }
   };
 
-  const titleDelay = order * 140 + 140;
+  const titleDelay = Math.min(order, 4) * 90 + 100;
   const titleDur = Math.min(
-    360,
-    Math.max(200, (annotation.title?.length ?? 0) * 14)
+    280,
+    Math.max(180, (annotation.title?.length ?? 0) * 11)
   );
-  const underlineDelay = titleDelay + Math.round(titleDur * 0.65);
-  const bodyDelay = annotation.title ? underlineDelay + 110 : titleDelay;
+  const underlineDelay = titleDelay + Math.round(titleDur * 0.55);
+  const bodyDelay = annotation.title ? underlineDelay + 80 : titleDelay;
 
   const containerStyle = {
     left: `${cardRect.x}px`,
@@ -184,32 +236,84 @@ export function CalloutCard({
                 preserveAspectRatio="none"
                 className="mt-0.5 max-w-[260px] overflow-visible"
               >
+                {!isLight && (
+                  <defs>
+                    <filter
+                      id={underlineFilterId}
+                      x="-40%"
+                      y="-400%"
+                      width="180%"
+                      height="900%"
+                      colorInterpolationFilters="sRGB"
+                    >
+                      <feGaussianBlur
+                        in="SourceGraphic"
+                        stdDeviation="1.6"
+                        result="blur1"
+                      />
+                      <feGaussianBlur
+                        in="SourceGraphic"
+                        stdDeviation="4.5"
+                        result="blur2"
+                      />
+                      <feGaussianBlur
+                        in="SourceGraphic"
+                        stdDeviation="9"
+                        result="blur3"
+                      />
+                      <feMerge>
+                        <feMergeNode in="blur3" />
+                        <feMergeNode in="blur2" />
+                        <feMergeNode in="blur1" />
+                        <feMergeNode in="SourceGraphic" />
+                      </feMerge>
+                    </filter>
+                  </defs>
+                )}
                 <path
-                  d="M 2 7 Q 62 1, 122 6 T 236 4"
+                  d="M 2 7 C 64 2, 148 7.5, 236 4.5"
                   fill="none"
                   stroke={palette.neon}
-                  strokeWidth="3.6"
+                  strokeWidth="3.4"
                   strokeLinecap="round"
+                  filter={isLight ? undefined : `url(#${underlineFilterId})`}
                   className={isMoved ? "" : "sw-draw"}
-                  style={{
-                    filter: palette.svgGlowFilter,
-                    ...(isMoved
-                      ? {}
+                  style={
+                    isMoved
+                      ? undefined
                       : ({
                           "--sw-path-len": "250",
                           "--sw-dur": "240ms",
                           "--sw-delay": `${underlineDelay}ms`,
-                        } as CSSProperties)),
-                  }}
+                        } as CSSProperties)
+                  }
+                />
+                <path
+                  d="M 10 9 C 78 5, 160 9, 224 6.5"
+                  fill="none"
+                  stroke={palette.neon}
+                  strokeWidth="1.7"
+                  strokeLinecap="round"
+                  opacity={isLight ? 0.56 : 0.55}
+                  className={isMoved ? "" : "sw-draw"}
+                  style={
+                    isMoved
+                      ? undefined
+                      : ({
+                          "--sw-path-len": "240",
+                          "--sw-dur": "240ms",
+                          "--sw-delay": `${underlineDelay + 55}ms`,
+                        } as CSSProperties)
+                  }
                 />
                 {!isLight && (
                   <path
-                    d="M 2 7 Q 62 1, 122 6 T 236 4"
+                    d="M 2 7 C 64 2, 148 7.5, 236 4.5"
                     fill="none"
                     stroke={palette.core}
-                    strokeWidth="1.3"
+                    strokeWidth="1.15"
                     strokeLinecap="round"
-                    opacity="0.95"
+                    opacity="0.92"
                     className={isMoved ? "" : "sw-draw"}
                     style={
                       isMoved

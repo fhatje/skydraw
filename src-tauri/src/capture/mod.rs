@@ -54,16 +54,13 @@ pub struct CapturedFrame {
     pub height: u32,
     pub original_width: u32,
     pub original_height: u32,
-    /// Compact 160x90 grayscale thumbnail used for lightweight pixel-diff change detection.
-    pub luma_thumb: Vec<u8>,
     /// Detected light/dark surface tone of the captured display for adaptive overlay contrast.
     pub surface_tone: SurfaceTone,
 }
 
-pub const THUMB_W: u32 = 160;
-pub const THUMB_H: u32 = 90;
+const THUMB_W: u32 = 160;
+const THUMB_H: u32 = 90;
 const LIGHT_SURFACE_LUMA_THRESHOLD: f32 = 0.58;
-const ROI_PAD_NORM: f64 = 35.0;
 
 /// Estimates whether the captured screen is predominantly light (e.g. white PDF / web page)
 /// or dark (e.g. dark IDE) from the mean normalized luminance of its luma thumbnail.
@@ -78,98 +75,6 @@ pub fn estimate_surface_tone(luma_thumb: &[u8]) -> SurfaceTone {
     } else {
         SurfaceTone::Dark
     }
-}
-
-/// Computes normalized mean absolute difference (0.0..=1.0) between two equal-sized luma thumbnails.
-pub fn compute_frame_diff(a: &[u8], b: &[u8]) -> f32 {
-    if a.is_empty() || a.len() != b.len() {
-        return 1.0;
-    }
-    let sum: u64 = a
-        .iter()
-        .zip(b.iter())
-        .map(|(&x, &y)| x.abs_diff(y) as u64)
-        .sum();
-    (sum as f32) / (a.len() as f32 * 255.0)
-}
-
-/// Projects `norm_rect` (expanded by ±35 normalized units) onto the `THUMB_W x THUMB_H`
-/// grayscale thumbnail grid and computes the normalized absolute diff inside that ROI.
-///
-/// Combines the full-ROI mean diff with a localized 4x4 patch mean inside the ROI so tiny
-/// UI state changes (such as a 14x14 px checkbox toggle inside an arrow/highlight region)
-/// are reliably detected without triggering on changes outside the target area.
-pub fn compute_roi_diff(a: &[u8], b: &[u8], norm_rect: crate::annotations::NormalizedRect) -> f32 {
-    let expected_len = (THUMB_W * THUMB_H) as usize;
-    if a.len() != expected_len || b.len() != expected_len {
-        return compute_frame_diff(a, b);
-    }
-
-    let rect = norm_rect.clamped();
-    let rx0 = (rect.x - ROI_PAD_NORM).clamp(0.0, 1000.0);
-    let ry0 = (rect.y - ROI_PAD_NORM).clamp(0.0, 1000.0);
-    let rx1 = (rect.x + rect.w + ROI_PAD_NORM).clamp(0.0, 1000.0);
-    let ry1 = (rect.y + rect.h + ROI_PAD_NORM).clamp(0.0, 1000.0);
-
-    let x0 = ((rx0 / 1000.0) * f64::from(THUMB_W))
-        .floor()
-        .clamp(0.0, f64::from(THUMB_W - 1)) as usize;
-    let y0 = ((ry0 / 1000.0) * f64::from(THUMB_H))
-        .floor()
-        .clamp(0.0, f64::from(THUMB_H - 1)) as usize;
-    let x1 = ((rx1 / 1000.0) * f64::from(THUMB_W))
-        .ceil()
-        .clamp((x0 + 1) as f64, f64::from(THUMB_W)) as usize;
-    let y1 = ((ry1 / 1000.0) * f64::from(THUMB_H))
-        .ceil()
-        .clamp((y0 + 1) as f64, f64::from(THUMB_H)) as usize;
-
-    let roi_w = x1 - x0;
-    let roi_h = y1 - y0;
-    let stride = THUMB_W as usize;
-
-    let mut total_sum: u64 = 0;
-    let mut diffs = Vec::with_capacity(roi_w * roi_h);
-    for y in y0..y1 {
-        let row_off = y * stride;
-        for x in x0..x1 {
-            let d = a[row_off + x].abs_diff(b[row_off + x]);
-            total_sum += u64::from(d);
-            diffs.push(d);
-        }
-    }
-
-    let roi_mean = (total_sum as f32) / ((roi_w * roi_h) as f32 * 255.0);
-
-    // Localized 4x4 patch mean within the ROI catches compact checkbox/toggle flips even when
-    // the padded ROI spans ~100-350 thumbnail pixels.
-    let win_w = roi_w.min(4);
-    let win_h = roi_h.min(4);
-    let win_area = (win_w * win_h) as f32 * 255.0;
-    let mut max_patch_mean: f32 = 0.0;
-    for py in 0..=(roi_h - win_h) {
-        for px in 0..=(roi_w - win_w) {
-            let mut sum: u64 = 0;
-            for dy in 0..win_h {
-                let row = (py + dy) * roi_w + px;
-                for dx in 0..win_w {
-                    sum += u64::from(diffs[row + dx]);
-                }
-            }
-            let patch_mean = (sum as f32) / win_area;
-            if patch_mean > max_patch_mean {
-                max_patch_mean = patch_mean;
-            }
-        }
-    }
-
-    roi_mean.max(max_patch_mean)
-}
-
-/// Captures a lightweight grayscale thumbnail of the active monitor without encoding JPEG.
-pub fn capture_luma_thumbnail() -> Result<Vec<u8>, CaptureError> {
-    let img = capture_raw_monitor_image()?;
-    Ok(make_luma_thumb(&img))
 }
 
 fn make_luma_thumb(img: &DynamicImage) -> Vec<u8> {
@@ -290,7 +195,6 @@ pub fn encode_rgba_frame(
         height,
         original_width,
         original_height,
-        luma_thumb,
         surface_tone,
     })
 }
@@ -454,7 +358,6 @@ mod tests {
         // JPEG SOI marker 0xFF 0xD8
         assert_eq!(&decoded[..2], &[0xFF, 0xD8]);
         assert_eq!(frame.jpeg_bytes, decoded);
-        assert_eq!(frame.luma_thumb.len(), (THUMB_W * THUMB_H) as usize);
         assert_eq!(frame.surface_tone, SurfaceTone::Light);
     }
 
@@ -473,70 +376,5 @@ mod tests {
         )
         .expect("should encode dark screen");
         assert_eq!(dark_frame.surface_tone, SurfaceTone::Dark);
-    }
-
-    #[test]
-    fn computes_frame_diff_between_identical_and_changed_thumbnails() {
-        let a = vec![100u8; (THUMB_W * THUMB_H) as usize];
-        assert_eq!(compute_frame_diff(&a, &a), 0.0);
-
-        let mut b = a.clone();
-        for px in b.iter_mut().take(a.len() / 2) {
-            *px = 200;
-        }
-        let diff = compute_frame_diff(&a, &b);
-        assert!(diff > 0.15 && diff < 0.25, "unexpected diff: {diff}");
-    }
-
-    #[test]
-    fn detects_tiny_checkbox_toggle_via_roi_diff_on_1512x982_screen() {
-        let mut before = RgbaImage::from_pixel(1512, 982, image::Rgba([248, 250, 252, 255]));
-        let mut after = before.clone();
-
-        // Draw an unchecked 14x14 checkbox border at (640, 420)
-        let cb_x = 640u32;
-        let cb_y = 420u32;
-        let cb_size = 14u32;
-        for dy in 0..cb_size {
-            for dx in 0..cb_size {
-                let is_border = dx == 0 || dy == 0 || dx + 1 == cb_size || dy + 1 == cb_size;
-                if is_border {
-                    before.put_pixel(cb_x + dx, cb_y + dy, image::Rgba([148, 163, 184, 255]));
-                }
-                // Toggled state: solid accent fill inside the 14x14 checkbox
-                after.put_pixel(cb_x + dx, cb_y + dy, image::Rgba([29, 78, 216, 255]));
-            }
-        }
-
-        let thumb_before = make_luma_thumb(&DynamicImage::ImageRgba8(before));
-        let thumb_after = make_luma_thumb(&DynamicImage::ImageRgba8(after));
-
-        let checkbox_rect = crate::annotations::NormalizedRect {
-            x: (f64::from(cb_x) / 1512.0) * 1000.0,
-            y: (f64::from(cb_y) / 982.0) * 1000.0,
-            w: (f64::from(cb_size) / 1512.0) * 1000.0,
-            h: (f64::from(cb_size) / 982.0) * 1000.0,
-        };
-
-        let same_diff = compute_roi_diff(&thumb_before, &thumb_before, checkbox_rect);
-        assert_eq!(same_diff, 0.0);
-
-        let roi_diff = compute_roi_diff(&thumb_before, &thumb_after, checkbox_rect);
-        assert!(
-            roi_diff > 0.03,
-            "expected ROI diff > 0.03 for 14x14 checkbox toggle, got {roi_diff}"
-        );
-
-        // A distant ROI away from the checkbox should remain 0.0
-        let unrelated_roi = crate::annotations::NormalizedRect {
-            x: 50.0,
-            y: 50.0,
-            w: 40.0,
-            h: 40.0,
-        };
-        assert_eq!(
-            compute_roi_diff(&thumb_before, &thumb_after, unrelated_roi),
-            0.0
-        );
     }
 }

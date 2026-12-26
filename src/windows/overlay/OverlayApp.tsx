@@ -48,6 +48,7 @@ import {
   resolveFloatingLabelRect,
   snapArrowTipToHighlightEdge,
 } from "@/lib/layout";
+import { ANNOTATION_COLORS, PALETTES_DARK } from "@/lib/palette";
 import { sketchArrow } from "@/lib/sketch";
 import type {
   ArrowAnnotation,
@@ -563,6 +564,10 @@ export function OverlayApp() {
     api.dismissAnnotation(id).catch(() => {});
   };
 
+  const handleDismissClickTarget = useCallback((id: string) => {
+    api.dismissClickTarget(id).catch(() => {});
+  }, []);
+
   const handleExitInteractive = () => {
     api.setOverlayInteractive(false).catch(() => {});
   };
@@ -598,6 +603,44 @@ export function OverlayApp() {
         viewBox={`0 0 ${viewport.width} ${viewport.height}`}
         className="pointer-events-none absolute inset-0"
       >
+        <defs>
+          {ANNOTATION_COLORS.map((color) => {
+            const p = PALETTES_DARK[color];
+            return (
+              <filter
+                key={p.svgFilterId}
+                id={p.svgFilterId}
+                x="-50%"
+                y="-50%"
+                width="200%"
+                height="200%"
+                colorInterpolationFilters="sRGB"
+              >
+                <feGaussianBlur
+                  in="SourceGraphic"
+                  stdDeviation="1.8"
+                  result="blur1"
+                />
+                <feGaussianBlur
+                  in="SourceGraphic"
+                  stdDeviation="5"
+                  result="blur2"
+                />
+                <feGaussianBlur
+                  in="SourceGraphic"
+                  stdDeviation="11"
+                  result="blur3"
+                />
+                <feMerge>
+                  <feMergeNode in="blur3" />
+                  <feMergeNode in="blur2" />
+                  <feMergeNode in="blur1" />
+                  <feMergeNode in="SourceGraphic" />
+                </feMerge>
+              </filter>
+            );
+          })}
+        </defs>
         {highlights.map((h, i) => (
           <HighlightOverlay
             key={keyFor("hl-svg", h.id)}
@@ -693,6 +736,16 @@ export function OverlayApp() {
             viewport={viewport}
             order={i}
             surfaceTone={surfaceTone}
+            onClickDismiss={
+              b.dismiss_on_click
+                ? () => handleDismissClickTarget(b.id)
+                : undefined
+            }
+            registerEl={
+              b.dismiss_on_click
+                ? registerHitElement(`badge-${b.id}`)
+                : undefined
+            }
           />
         ))}
       </div>

@@ -2,7 +2,8 @@ import type { AnnotationColor, SurfaceTone } from "@/schema/annotations";
 
 /**
  * Adaptive Lightboard / Paper-Ink marker palette.
- * - On `"dark"` surfaces: radiant fluorescent neon ink paired with a velvety dark letter halo.
+ * - On `"dark"` surfaces: multi-stage physical neon-tube ink (hot white-tinted filament core +
+ *   hyper-saturated electric corona + lush glassboard bloom, zero murky black fog).
  * - On `"light"` surfaces: deep, saturated fountain/marker inks paired with a crisp white paper halo
  *   (eliminates black "soot cloud" shadows on white PDFs & web portals).
  */
@@ -11,18 +12,34 @@ export interface MarkerPalette {
   neon: string;
   core: string;
   glow: string;
+  glowOuter: string;
   glowSoft: string;
   contrastHalo: string;
   textShadow: string;
   svgGlowFilter: string;
+  svgFilterId: string;
 }
 
-function makeTextGlow(core: string, neon: string, glow: string): string {
+export const ANNOTATION_COLORS: readonly AnnotationColor[] = [
+  "amber",
+  "cyan",
+  "coral",
+  "emerald",
+  "violet",
+] as const;
+
+function makeNeonTextShadow(
+  neon: string,
+  glow: string,
+  glowOuter: string
+): string {
   return [
-    `0 0 5px ${core}`,
-    `0 0 14px ${neon}`,
+    "0 0 2px rgba(255, 255, 255, 0.96)",
+    `0 0 7px ${neon}`,
+    `0 0 15px ${neon}`,
     `0 0 28px ${glow}`,
-    "0 1px 7px rgba(2, 5, 14, 0.68)",
+    `0 0 46px ${glowOuter}`,
+    "0 1px 2px rgba(0, 0, 0, 0.45)",
   ].join(", ");
 }
 
@@ -36,79 +53,89 @@ function makeLightTextShadow(): string {
 
 export const PALETTES_DARK: Record<AnnotationColor, MarkerPalette> = {
   amber: {
-    ink: "#fff8c7",
-    neon: "#ffe853",
+    ink: "#fffef2",
+    neon: "#ffe135",
     core: "#ffffff",
-    glow: "rgba(255, 200, 0, 0.90)",
-    glowSoft: "rgba(255, 204, 0, 0.36)",
-    contrastHalo: "rgba(4, 8, 18, 0.44)",
-    textShadow: makeTextGlow(
-      "rgba(255, 253, 218, 0.95)",
-      "rgba(255, 224, 54, 0.95)",
-      "rgba(255, 174, 0, 0.72)"
+    glow: "rgba(255, 200, 15, 0.88)",
+    glowOuter: "rgba(255, 154, 0, 0.48)",
+    glowSoft: "rgba(255, 212, 24, 0.38)",
+    contrastHalo: "rgba(4, 8, 18, 0.0)",
+    textShadow: makeNeonTextShadow(
+      "#ffe135",
+      "rgba(255, 200, 15, 0.88)",
+      "rgba(255, 154, 0, 0.48)"
     ),
     svgGlowFilter:
-      "drop-shadow(0 0 6px rgba(2, 5, 14, 0.65)) drop-shadow(0 0 7px rgba(255, 232, 83, 0.96)) drop-shadow(0 0 18px rgba(255, 180, 0, 0.68))",
+      "drop-shadow(0 0 4px rgba(255, 225, 53, 0.95)) drop-shadow(0 0 12px rgba(255, 188, 0, 0.72))",
+    svgFilterId: "sw-neon-amber",
   },
   cyan: {
-    ink: "#dcfeff",
-    neon: "#38f8ff",
+    ink: "#f0ffff",
+    neon: "#1cf2ff",
     core: "#ffffff",
-    glow: "rgba(0, 228, 255, 0.90)",
-    glowSoft: "rgba(0, 228, 255, 0.36)",
-    contrastHalo: "rgba(4, 10, 22, 0.44)",
-    textShadow: makeTextGlow(
-      "rgba(222, 254, 255, 0.95)",
-      "rgba(56, 248, 255, 0.95)",
-      "rgba(0, 198, 255, 0.74)"
+    glow: "rgba(0, 218, 255, 0.88)",
+    glowOuter: "rgba(0, 162, 255, 0.48)",
+    glowSoft: "rgba(28, 242, 255, 0.38)",
+    contrastHalo: "rgba(4, 10, 22, 0.0)",
+    textShadow: makeNeonTextShadow(
+      "#1cf2ff",
+      "rgba(0, 218, 255, 0.88)",
+      "rgba(0, 162, 255, 0.48)"
     ),
     svgGlowFilter:
-      "drop-shadow(0 0 6px rgba(2, 5, 14, 0.65)) drop-shadow(0 0 7px rgba(56, 248, 255, 0.96)) drop-shadow(0 0 18px rgba(0, 204, 255, 0.70))",
+      "drop-shadow(0 0 4px rgba(28, 242, 255, 0.95)) drop-shadow(0 0 12px rgba(0, 204, 255, 0.74))",
+    svgFilterId: "sw-neon-cyan",
   },
   coral: {
-    ink: "#ffdef8",
-    neon: "#ff66e0",
+    ink: "#fff0fb",
+    neon: "#ff47d1",
     core: "#ffffff",
-    glow: "rgba(255, 48, 196, 0.90)",
-    glowSoft: "rgba(255, 48, 196, 0.36)",
-    contrastHalo: "rgba(10, 5, 18, 0.46)",
-    textShadow: makeTextGlow(
-      "rgba(255, 226, 250, 0.95)",
-      "rgba(255, 92, 222, 0.95)",
-      "rgba(255, 26, 175, 0.72)"
+    glow: "rgba(255, 36, 188, 0.88)",
+    glowOuter: "rgba(235, 16, 156, 0.48)",
+    glowSoft: "rgba(255, 71, 209, 0.38)",
+    contrastHalo: "rgba(10, 5, 18, 0.0)",
+    textShadow: makeNeonTextShadow(
+      "#ff47d1",
+      "rgba(255, 36, 188, 0.88)",
+      "rgba(235, 16, 156, 0.48)"
     ),
     svgGlowFilter:
-      "drop-shadow(0 0 6px rgba(2, 5, 14, 0.65)) drop-shadow(0 0 7px rgba(255, 102, 224, 0.96)) drop-shadow(0 0 18px rgba(255, 20, 165, 0.68))",
+      "drop-shadow(0 0 4px rgba(255, 71, 209, 0.95)) drop-shadow(0 0 12px rgba(255, 24, 172, 0.72))",
+    svgFilterId: "sw-neon-coral",
   },
   emerald: {
-    ink: "#daffe9",
-    neon: "#5cff9d",
+    ink: "#ecfff4",
+    neon: "#2cff88",
     core: "#ffffff",
-    glow: "rgba(18, 245, 124, 0.90)",
-    glowSoft: "rgba(18, 245, 124, 0.36)",
-    contrastHalo: "rgba(4, 12, 12, 0.44)",
-    textShadow: makeTextGlow(
-      "rgba(220, 255, 236, 0.95)",
-      "rgba(88, 255, 156, 0.95)",
-      "rgba(0, 230, 108, 0.72)"
+    glow: "rgba(16, 238, 122, 0.88)",
+    glowOuter: "rgba(0, 196, 98, 0.46)",
+    glowSoft: "rgba(44, 255, 136, 0.38)",
+    contrastHalo: "rgba(4, 12, 12, 0.0)",
+    textShadow: makeNeonTextShadow(
+      "#2cff88",
+      "rgba(16, 238, 122, 0.88)",
+      "rgba(0, 196, 98, 0.46)"
     ),
     svgGlowFilter:
-      "drop-shadow(0 0 6px rgba(2, 5, 14, 0.65)) drop-shadow(0 0 7px rgba(92, 255, 157, 0.96)) drop-shadow(0 0 18px rgba(0, 230, 108, 0.68))",
+      "drop-shadow(0 0 4px rgba(44, 255, 136, 0.95)) drop-shadow(0 0 12px rgba(0, 224, 108, 0.72))",
+    svgFilterId: "sw-neon-emerald",
   },
   violet: {
-    ink: "#f2e0ff",
-    neon: "#d89cff",
+    ink: "#f7efff",
+    neon: "#c674ff",
     core: "#ffffff",
-    glow: "rgba(188, 104, 255, 0.92)",
-    glowSoft: "rgba(188, 104, 255, 0.36)",
-    contrastHalo: "rgba(8, 5, 20, 0.46)",
-    textShadow: makeTextGlow(
-      "rgba(244, 228, 255, 0.95)",
-      "rgba(216, 156, 255, 0.95)",
-      "rgba(168, 72, 255, 0.74)"
+    glow: "rgba(182, 86, 255, 0.90)",
+    glowOuter: "rgba(142, 48, 245, 0.48)",
+    glowSoft: "rgba(198, 116, 255, 0.38)",
+    contrastHalo: "rgba(8, 5, 20, 0.0)",
+    textShadow: makeNeonTextShadow(
+      "#c674ff",
+      "rgba(182, 86, 255, 0.90)",
+      "rgba(142, 48, 245, 0.48)"
     ),
     svgGlowFilter:
-      "drop-shadow(0 0 6px rgba(2, 5, 14, 0.65)) drop-shadow(0 0 7px rgba(216, 156, 255, 0.96)) drop-shadow(0 0 18px rgba(164, 68, 255, 0.72))",
+      "drop-shadow(0 0 4px rgba(198, 116, 255, 0.95)) drop-shadow(0 0 12px rgba(164, 68, 255, 0.74))",
+    svgFilterId: "sw-neon-violet",
   },
 };
 
@@ -118,55 +145,65 @@ export const PALETTES_LIGHT: Record<AnnotationColor, MarkerPalette> = {
     neon: "#b45309",
     core: "#92400e",
     glow: "rgba(180, 83, 9, 0.24)",
+    glowOuter: "rgba(217, 119, 6, 0.14)",
     glowSoft: "rgba(245, 158, 11, 0.22)",
     contrastHalo: "rgba(255, 255, 255, 0.94)",
     textShadow: makeLightTextShadow(),
     svgGlowFilter:
       "drop-shadow(0 0 3px rgba(255, 255, 255, 0.96)) drop-shadow(0 1px 2px rgba(120, 53, 15, 0.28))",
+    svgFilterId: "sw-neon-amber",
   },
   cyan: {
     ink: "#0c3c72",
     neon: "#0b4a8b",
     core: "#083463",
     glow: "rgba(11, 74, 139, 0.24)",
+    glowOuter: "rgba(14, 116, 144, 0.14)",
     glowSoft: "rgba(14, 116, 144, 0.18)",
     contrastHalo: "rgba(255, 255, 255, 0.94)",
     textShadow: makeLightTextShadow(),
     svgGlowFilter:
       "drop-shadow(0 0 3px rgba(255, 255, 255, 0.96)) drop-shadow(0 1px 2px rgba(11, 74, 139, 0.28))",
+    svgFilterId: "sw-neon-cyan",
   },
   coral: {
     ink: "#881337",
     neon: "#be123c",
     core: "#9f1239",
     glow: "rgba(190, 18, 60, 0.24)",
+    glowOuter: "rgba(225, 29, 72, 0.14)",
     glowSoft: "rgba(244, 63, 94, 0.18)",
     contrastHalo: "rgba(255, 255, 255, 0.94)",
     textShadow: makeLightTextShadow(),
     svgGlowFilter:
       "drop-shadow(0 0 3px rgba(255, 255, 255, 0.96)) drop-shadow(0 1px 2px rgba(190, 18, 60, 0.28))",
+    svgFilterId: "sw-neon-coral",
   },
   emerald: {
     ink: "#064e3b",
     neon: "#065f46",
     core: "#047857",
     glow: "rgba(6, 95, 70, 0.24)",
+    glowOuter: "rgba(5, 150, 105, 0.14)",
     glowSoft: "rgba(16, 185, 129, 0.18)",
     contrastHalo: "rgba(255, 255, 255, 0.94)",
     textShadow: makeLightTextShadow(),
     svgGlowFilter:
       "drop-shadow(0 0 3px rgba(255, 255, 255, 0.96)) drop-shadow(0 1px 2px rgba(6, 95, 70, 0.28))",
+    svgFilterId: "sw-neon-emerald",
   },
   violet: {
     ink: "#3b0764",
     neon: "#5b21b6",
     core: "#4c1d95",
     glow: "rgba(91, 33, 182, 0.24)",
+    glowOuter: "rgba(124, 58, 237, 0.14)",
     glowSoft: "rgba(139, 92, 246, 0.18)",
     contrastHalo: "rgba(255, 255, 255, 0.94)",
     textShadow: makeLightTextShadow(),
     svgGlowFilter:
       "drop-shadow(0 0 3px rgba(255, 255, 255, 0.96)) drop-shadow(0 1px 2px rgba(91, 33, 182, 0.28))",
+    svgFilterId: "sw-neon-violet",
   },
 };
 

@@ -521,10 +521,10 @@ export function MathMarkdown({
       {blocks.map((block, idx) => {
         const durMs =
           block.type === "math_block"
-            ? 340
-            : Math.min(360, Math.max(190, block.content.length * 8));
+            ? 280
+            : Math.min(280, Math.max(170, block.content.length * 6));
         const lineDelay = cursorMs;
-        cursorMs += Math.round(durMs * 0.58);
+        cursorMs += Math.round(durMs * 0.34);
 
         const animClass = animate ? "sw-handwrite" : "";
         const animStyle = animate

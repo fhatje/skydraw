@@ -1,8 +1,5 @@
 import { z } from "zod";
 
-export const CaptureModeSchema = z.enum(["ask", "watch", "guide"]);
-export type CaptureMode = z.infer<typeof CaptureModeSchema>;
-
 export const AnnotationColorSchema = z.enum([
   "amber",
   "coral",
@@ -39,6 +36,8 @@ export const ArrowAnnotationSchema = z.object({
   curve: z.number().min(-1).max(1).nullable().optional(),
   thickness: z.number().min(2).max(16).nullable().optional(),
   pulse_target: z.boolean().default(true),
+  dismiss_on_click: z.boolean().default(false),
+  group: z.string().nullable().optional(),
 });
 export type ArrowAnnotation = z.infer<typeof ArrowAnnotationSchema>;
 
@@ -49,6 +48,8 @@ export const HighlightAnnotationSchema = z.object({
   shape: HighlightShapeSchema.default("box"),
   label: z.string().nullable().optional(),
   color: AnnotationColorSchema.default("amber"),
+  dismiss_on_click: z.boolean().default(false),
+  group: z.string().nullable().optional(),
 });
 export type HighlightAnnotation = z.infer<typeof HighlightAnnotationSchema>;
 
@@ -59,6 +60,8 @@ export const StepBadgeAnnotationSchema = z.object({
   step: z.number().int().positive(),
   label: z.string().nullable().optional(),
   color: AnnotationColorSchema.default("amber"),
+  dismiss_on_click: z.boolean().default(false),
+  group: z.string().nullable().optional(),
 });
 export type StepBadgeAnnotation = z.infer<typeof StepBadgeAnnotationSchema>;
 
@@ -71,6 +74,8 @@ export const CalloutAnnotationSchema = z.object({
   body_markdown: z.string(),
   color: AnnotationColorSchema.default("violet"),
   width_px: z.number().int().min(220).max(680).nullable().optional(),
+  dismiss_on_click: z.boolean().default(false),
+  group: z.string().nullable().optional(),
 });
 export type CalloutAnnotation = z.infer<typeof CalloutAnnotationSchema>;
 
@@ -95,10 +100,6 @@ export const AnnotationBatchSchema = z.object({
   annotations: z.array(AnnotationSchema).default([]),
   remove_ids: z.array(z.string()).default([]),
   summary: z.string().nullable().optional(),
-  suggested_mode: CaptureModeSchema.nullable().optional(),
-  step_completed: z.boolean().nullable().optional(),
-  guide_done: z.boolean().nullable().optional(),
-  next_instruction: z.string().nullable().optional(),
 });
 export type AnnotationBatch = z.infer<typeof AnnotationBatchSchema>;
 
@@ -125,70 +126,18 @@ export interface PlatformCapabilities {
   notes?: string | null;
 }
 
-export interface LocalModelInfo {
-  name: string;
-  display_name?: string | null;
-  description?: string | null;
-  provider: AppConfig["llm_provider"];
-  base_url: string;
-  supports_vision: boolean;
-  size_bytes?: number | null;
-}
-
-export interface SessionStatus {
-  memory_turns: number;
-  guide_active: boolean;
-  guide_paused: boolean;
-  guide_goal?: string | null;
-  guide_step: number;
-  guide_instruction?: string | null;
-  guide_done: boolean;
-}
-
 export interface AppRuntimeState {
-  capture_mode: CaptureMode;
-  capture_active: boolean;
-  busy: boolean;
-  mic_active: boolean;
   overlay_interactive: boolean;
   annotation_count: number;
-  configured_provider: AppConfig["llm_provider"];
-  configured_model: string;
-  active_model?: string | null;
   status_message?: string | null;
-  last_error?: string | null;
-  session: SessionStatus;
   platform: PlatformCapabilities;
+  executable_path: string;
 }
 
 export interface AppConfig {
-  llm_provider:
-    | "gemini"
-    | "open_ai"
-    | "anthropic"
-    | "open_ai_compatible"
-    | "ollama"
-    | "codex_cli";
-  llm_auth: "api_key" | "local_no_auth" | "o_auth_device_code" | "o_auth_pkce";
-  llm_model: string;
-  llm_base_url: string | null;
-  vision_speed: "fast" | "accurate";
-
-  stt_backend: "local_whisper" | "cloud_open_ai_compatible" | "direct_multimodal_audio";
-  whisper_model: string;
-  stt_language: string;
-
-  default_capture_mode: CaptureMode;
-  watch_interval_ms: number;
-  diff_threshold: number;
   send_coordinate_grid: boolean;
   exclude_overlay_from_capture: boolean;
   excluded_apps: string[];
-
-  marker_style: "hand_drawn" | "crisp_vector";
-  font_scale: number;
-
-  shortcut_toggle_bar: string;
   shortcut_clear_overlay: string;
   shortcut_toggle_interact: string;
 }

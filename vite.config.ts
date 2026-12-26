@@ -31,7 +31,6 @@ export default defineConfig({
   build: {
     rollupOptions: {
       input: {
-        prompt: resolve(__dirname, "index.html"),
         overlay: resolve(__dirname, "overlay.html"),
         settings: resolve(__dirname, "settings.html"),
       },
