@@ -231,34 +231,35 @@ export function CalloutCard({
               </h3>
               <svg
                 width="100%"
-                height="12"
-                viewBox="0 0 240 12"
+                height="52"
+                viewBox="0 -20 240 52"
                 preserveAspectRatio="none"
-                className="mt-0.5 max-w-[260px] overflow-visible"
+                className="pointer-events-none -mt-[18px] -mb-5 max-w-[260px] overflow-visible"
               >
                 {!isLight && (
                   <defs>
                     <filter
                       id={underlineFilterId}
-                      x="-40%"
-                      y="-400%"
-                      width="180%"
-                      height="900%"
+                      filterUnits="userSpaceOnUse"
+                      x="-30"
+                      y="-24"
+                      width="300"
+                      height="60"
                       colorInterpolationFilters="sRGB"
                     >
                       <feGaussianBlur
                         in="SourceGraphic"
-                        stdDeviation="1.6"
+                        stdDeviation="1.4"
                         result="blur1"
                       />
                       <feGaussianBlur
                         in="SourceGraphic"
-                        stdDeviation="4.5"
+                        stdDeviation="3.8"
                         result="blur2"
                       />
                       <feGaussianBlur
                         in="SourceGraphic"
-                        stdDeviation="9"
+                        stdDeviation="7.5"
                         result="blur3"
                       />
                       <feMerge>

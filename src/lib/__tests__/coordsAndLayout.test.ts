@@ -2,7 +2,11 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { StepBadgeOverlay } from "@/components/annotations/StepBadgeOverlay";
+import { HighlightLabel } from "@/components/annotations/HighlightOverlay";
+import {
+  computeStepBadgeLayout,
+  StepBadgeOverlay,
+} from "@/components/annotations/StepBadgeOverlay";
 import { computeArrowGeometry, toPixelPoint, toPixelRect } from "../coords";
 import {
   nearestEdgePoint,
@@ -353,24 +357,141 @@ describe("StepBadgeOverlay viewport safety", () => {
     expect(rightHtml).toContain("right-[52px]");
     // Outer wrapper must never hold sw-write or clip label inside h-11 w-11
     expect(leftHtml).toMatch(/^<div class="pointer-events-none absolute overflow-visible"/);
+    expect(leftHtml).not.toContain("Click to dismiss");
     expect(leftHtml).not.toContain("Klicken zum Abhaken");
 
-    const dismissableHtml = renderToStaticMarkup(
+    // When global pass-through click dismiss is active (enableDirectClickFallback=false, default),
+    // dismiss_on_click badges must stay completely pointer-events-none so clicks pass straight through.
+    const passThroughDismissableHtml = renderToStaticMarkup(
       createElement(StepBadgeOverlay, {
         annotation: {
           kind: "step_badge",
-          id: "sb-click",
+          id: "sb-click-pass-through",
           at: { x: 300, y: 300 },
           step: 3,
-          label: "Festsetzen",
+          label: "Confirm",
           color: "emerald",
           dismiss_on_click: true,
         },
         viewport,
       })
     );
-    expect(dismissableHtml).toContain("pointer-events-auto cursor-pointer");
-    expect(dismissableHtml).toContain("Klicken zum Abhaken");
-    expect(dismissableHtml).toContain("Festsetzen");
+    expect(passThroughDismissableHtml).not.toContain("pointer-events-auto");
+    expect(passThroughDismissableHtml).not.toContain("Click to dismiss");
+    expect(passThroughDismissableHtml).not.toContain("Klicken zum Abhaken");
+    expect(passThroughDismissableHtml).toContain("Confirm");
+
+    // Only when enableDirectClickFallback=true AND dismiss_on_click=true is the circle directly clickable.
+    const fallbackDismissableHtml = renderToStaticMarkup(
+      createElement(StepBadgeOverlay, {
+        annotation: {
+          kind: "step_badge",
+          id: "sb-click-fallback",
+          at: { x: 300, y: 300 },
+          step: 3,
+          label: "Confirm",
+          color: "emerald",
+          dismiss_on_click: true,
+        },
+        viewport,
+        enableDirectClickFallback: true,
+      })
+    );
+    expect(fallbackDismissableHtml).toContain("pointer-events-auto cursor-pointer");
+    expect(fallbackDismissableHtml).toContain('title="Click to dismiss"');
+    expect(fallbackDismissableHtml).not.toContain("Klicken zum Abhaken");
+
+    // Non-dismissable badges stay pointer-events-none even when direct-click fallback is enabled.
+    const fallbackStaticHtml = renderToStaticMarkup(
+      createElement(StepBadgeOverlay, {
+        annotation: {
+          kind: "step_badge",
+          id: "sb-static-fallback",
+          at: { x: 300, y: 300 },
+          step: 4,
+          label: "Read only",
+          color: "amber",
+          dismiss_on_click: false,
+        },
+        viewport,
+        enableDirectClickFallback: true,
+      })
+    );
+    expect(fallbackStaticHtml).not.toContain("pointer-events-auto");
+    expect(fallbackStaticHtml).not.toContain("Click to dismiss");
+  });
+
+  it("computes step badge label rectangles accurately so floating labels avoid collisions", () => {
+    const viewport = { width: 1280, height: 800 };
+    const rightSideLayout = computeStepBadgeLayout(
+      {
+        kind: "step_badge",
+        id: "sb-r",
+        at: { x: 920, y: 400 },
+        step: 1,
+        label: "Click Save Settings",
+        color: "amber",
+        dismiss_on_click: false,
+      },
+      viewport
+    );
+    expect(rightSideLayout.placeLeft).toBe(true);
+    expect(rightSideLayout.labelRect).not.toBeNull();
+    expect(rightSideLayout.labelRect!.x + rightSideLayout.labelRect!.w).toBeLessThanOrEqual(
+      rightSideLayout.cx - 30 + 1
+    );
+
+    const leftSideLayout = computeStepBadgeLayout(
+      {
+        kind: "step_badge",
+        id: "sb-l",
+        at: { x: 200, y: 400 },
+        step: 2,
+        label: "Open Preferences",
+        color: "cyan",
+        dismiss_on_click: false,
+      },
+      viewport
+    );
+    expect(leftSideLayout.placeLeft).toBe(false);
+    expect(leftSideLayout.labelRect).not.toBeNull();
+    expect(leftSideLayout.labelRect!.x).toBe(leftSideLayout.cx + 30);
+
+    // Floating label preferring the exact center of the step badge label moves clear of it
+    const badgeLabelRect = leftSideLayout.labelRect!;
+    const placed = resolveFloatingLabelRect({
+      preferredCenter: {
+        x: badgeLabelRect.x + badgeLabelRect.w / 2,
+        y: badgeLabelRect.y + badgeLabelRect.h / 2,
+      },
+      width: 180,
+      height: 40,
+      viewport,
+      targetObstacles: [pointObstacle({ x: leftSideLayout.cx, y: leftSideLayout.cy }, 38, 38)],
+      softObstacles: [badgeLabelRect],
+    });
+    expect(overlapArea(placed, badgeLabelRect)).toBe(0);
+  });
+
+  it("wraps long HighlightLabel text within 280px instead of overflowing with whitespace-nowrap", () => {
+    const html = renderToStaticMarkup(
+      createElement(HighlightLabel, {
+        annotation: {
+          kind: "highlight",
+          id: "hl-long",
+          rect: { x: 780, y: 200, w: 180, h: 60 },
+          shape: "box",
+          label: "Very long highlight annotation label that must wrap cleanly inside viewport",
+          color: "coral",
+          dismiss_on_click: false,
+        },
+        viewport: { width: 1280, height: 800 },
+        labelRectOverride: { x: 980, y: 120, w: 280, h: 108 },
+      })
+    );
+    expect(html).toContain("max-w-[280px]");
+    expect(html).toContain("break-words");
+    expect(html).toContain("leading-tight");
+    expect(html).not.toContain("whitespace-nowrap");
   });
 });

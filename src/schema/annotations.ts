@@ -123,6 +123,7 @@ export interface PlatformCapabilities {
   click_through_supported: boolean;
   capture_self_exclusion_supported: boolean;
   excluded_apps_supported: boolean;
+  global_click_dismiss_supported: boolean;
   notes?: string | null;
 }
 

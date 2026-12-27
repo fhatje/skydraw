@@ -16,6 +16,8 @@ export interface MarkerPalette {
   glowSoft: string;
   contrastHalo: string;
   textShadow: string;
+  mathBoxGlow: string;
+  mathSvgGlow: string;
   svgGlowFilter: string;
   svgFilterId: string;
 }
@@ -43,6 +45,27 @@ function makeNeonTextShadow(
   ].join(", ");
 }
 
+function makeNeonMathBoxGlow(
+  neon: string,
+  glow: string,
+  glowOuter: string
+): string {
+  return [
+    "0 0 2px rgba(255, 255, 255, 0.95)",
+    `0 0 7px ${neon}`,
+    `0 0 16px ${glow}`,
+    `0 0 28px ${glowOuter}`,
+  ].join(", ");
+}
+
+function makeNeonMathSvgGlow(neon: string, glow: string): string {
+  return [
+    "drop-shadow(0 0 1.5px rgba(255, 255, 255, 0.95))",
+    `drop-shadow(0 0 5px ${neon})`,
+    `drop-shadow(0 0 12px ${glow})`,
+  ].join(" ");
+}
+
 function makeLightTextShadow(): string {
   return [
     "0 0 4px rgba(255, 255, 255, 0.98)",
@@ -65,6 +88,12 @@ export const PALETTES_DARK: Record<AnnotationColor, MarkerPalette> = {
       "rgba(255, 200, 15, 0.88)",
       "rgba(255, 154, 0, 0.48)"
     ),
+    mathBoxGlow: makeNeonMathBoxGlow(
+      "#ffe135",
+      "rgba(255, 200, 15, 0.88)",
+      "rgba(255, 154, 0, 0.48)"
+    ),
+    mathSvgGlow: makeNeonMathSvgGlow("#ffe135", "rgba(255, 200, 15, 0.88)"),
     svgGlowFilter:
       "drop-shadow(0 0 4px rgba(255, 225, 53, 0.95)) drop-shadow(0 0 12px rgba(255, 188, 0, 0.72))",
     svgFilterId: "sw-neon-amber",
@@ -82,6 +111,12 @@ export const PALETTES_DARK: Record<AnnotationColor, MarkerPalette> = {
       "rgba(0, 218, 255, 0.88)",
       "rgba(0, 162, 255, 0.48)"
     ),
+    mathBoxGlow: makeNeonMathBoxGlow(
+      "#1cf2ff",
+      "rgba(0, 218, 255, 0.88)",
+      "rgba(0, 162, 255, 0.48)"
+    ),
+    mathSvgGlow: makeNeonMathSvgGlow("#1cf2ff", "rgba(0, 218, 255, 0.88)"),
     svgGlowFilter:
       "drop-shadow(0 0 4px rgba(28, 242, 255, 0.95)) drop-shadow(0 0 12px rgba(0, 204, 255, 0.74))",
     svgFilterId: "sw-neon-cyan",
@@ -99,6 +134,12 @@ export const PALETTES_DARK: Record<AnnotationColor, MarkerPalette> = {
       "rgba(255, 36, 188, 0.88)",
       "rgba(235, 16, 156, 0.48)"
     ),
+    mathBoxGlow: makeNeonMathBoxGlow(
+      "#ff47d1",
+      "rgba(255, 36, 188, 0.88)",
+      "rgba(235, 16, 156, 0.48)"
+    ),
+    mathSvgGlow: makeNeonMathSvgGlow("#ff47d1", "rgba(255, 36, 188, 0.88)"),
     svgGlowFilter:
       "drop-shadow(0 0 4px rgba(255, 71, 209, 0.95)) drop-shadow(0 0 12px rgba(255, 24, 172, 0.72))",
     svgFilterId: "sw-neon-coral",
@@ -116,6 +157,12 @@ export const PALETTES_DARK: Record<AnnotationColor, MarkerPalette> = {
       "rgba(16, 238, 122, 0.88)",
       "rgba(0, 196, 98, 0.46)"
     ),
+    mathBoxGlow: makeNeonMathBoxGlow(
+      "#2cff88",
+      "rgba(16, 238, 122, 0.88)",
+      "rgba(0, 196, 98, 0.46)"
+    ),
+    mathSvgGlow: makeNeonMathSvgGlow("#2cff88", "rgba(16, 238, 122, 0.88)"),
     svgGlowFilter:
       "drop-shadow(0 0 4px rgba(44, 255, 136, 0.95)) drop-shadow(0 0 12px rgba(0, 224, 108, 0.72))",
     svgFilterId: "sw-neon-emerald",
@@ -133,6 +180,12 @@ export const PALETTES_DARK: Record<AnnotationColor, MarkerPalette> = {
       "rgba(182, 86, 255, 0.90)",
       "rgba(142, 48, 245, 0.48)"
     ),
+    mathBoxGlow: makeNeonMathBoxGlow(
+      "#c674ff",
+      "rgba(182, 86, 255, 0.90)",
+      "rgba(142, 48, 245, 0.48)"
+    ),
+    mathSvgGlow: makeNeonMathSvgGlow("#c674ff", "rgba(182, 86, 255, 0.90)"),
     svgGlowFilter:
       "drop-shadow(0 0 4px rgba(198, 116, 255, 0.95)) drop-shadow(0 0 12px rgba(164, 68, 255, 0.74))",
     svgFilterId: "sw-neon-violet",
@@ -149,6 +202,8 @@ export const PALETTES_LIGHT: Record<AnnotationColor, MarkerPalette> = {
     glowSoft: "rgba(245, 158, 11, 0.22)",
     contrastHalo: "rgba(255, 255, 255, 0.94)",
     textShadow: makeLightTextShadow(),
+    mathBoxGlow: "none",
+    mathSvgGlow: "none",
     svgGlowFilter:
       "drop-shadow(0 0 3px rgba(255, 255, 255, 0.96)) drop-shadow(0 1px 2px rgba(120, 53, 15, 0.28))",
     svgFilterId: "sw-neon-amber",
@@ -162,6 +217,8 @@ export const PALETTES_LIGHT: Record<AnnotationColor, MarkerPalette> = {
     glowSoft: "rgba(14, 116, 144, 0.18)",
     contrastHalo: "rgba(255, 255, 255, 0.94)",
     textShadow: makeLightTextShadow(),
+    mathBoxGlow: "none",
+    mathSvgGlow: "none",
     svgGlowFilter:
       "drop-shadow(0 0 3px rgba(255, 255, 255, 0.96)) drop-shadow(0 1px 2px rgba(11, 74, 139, 0.28))",
     svgFilterId: "sw-neon-cyan",
@@ -175,6 +232,8 @@ export const PALETTES_LIGHT: Record<AnnotationColor, MarkerPalette> = {
     glowSoft: "rgba(244, 63, 94, 0.18)",
     contrastHalo: "rgba(255, 255, 255, 0.94)",
     textShadow: makeLightTextShadow(),
+    mathBoxGlow: "none",
+    mathSvgGlow: "none",
     svgGlowFilter:
       "drop-shadow(0 0 3px rgba(255, 255, 255, 0.96)) drop-shadow(0 1px 2px rgba(190, 18, 60, 0.28))",
     svgFilterId: "sw-neon-coral",
@@ -188,6 +247,8 @@ export const PALETTES_LIGHT: Record<AnnotationColor, MarkerPalette> = {
     glowSoft: "rgba(16, 185, 129, 0.18)",
     contrastHalo: "rgba(255, 255, 255, 0.94)",
     textShadow: makeLightTextShadow(),
+    mathBoxGlow: "none",
+    mathSvgGlow: "none",
     svgGlowFilter:
       "drop-shadow(0 0 3px rgba(255, 255, 255, 0.96)) drop-shadow(0 1px 2px rgba(6, 95, 70, 0.28))",
     svgFilterId: "sw-neon-emerald",
@@ -201,6 +262,8 @@ export const PALETTES_LIGHT: Record<AnnotationColor, MarkerPalette> = {
     glowSoft: "rgba(139, 92, 246, 0.18)",
     contrastHalo: "rgba(255, 255, 255, 0.94)",
     textShadow: makeLightTextShadow(),
+    mathBoxGlow: "none",
+    mathSvgGlow: "none",
     svgGlowFilter:
       "drop-shadow(0 0 3px rgba(255, 255, 255, 0.96)) drop-shadow(0 1px 2px rgba(91, 33, 182, 0.28))",
     svgFilterId: "sw-neon-violet",

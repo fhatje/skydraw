@@ -65,7 +65,31 @@
 }
 
 .sw-pulse-ring {
-  animation: sw-target-pulse 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  animation: sw-target-pulse 1.3s cubic-bezier(0.16, 1, 0.3, 1) 3 forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sw-pulse-ring {
+    opacity: 0;
+    animation: none;
+  }
+
+  .sw-draw {
+    stroke-dashoffset: 0;
+    animation: none;
+  }
+
+  .sw-handwrite {
+    opacity: 1;
+    translate: none;
+    animation: none;
+  }
+
+  .sw-write {
+    opacity: 1;
+    transform: none;
+    animation: none;
+  }
 }
 
 /* Smooth, rounded, flowing lightboard handwriting (Caveat — zero boxy corners) */
@@ -112,6 +136,7 @@
 
 .sw-lightboard-math .katex-display > .katex {
   font-size: 1.08em;
+  text-align: left !important;
 }
 
 /* Regular math prose, numbers, operators & punctuation match Caveat */
@@ -121,7 +146,6 @@
 .sw-lightboard-math .katex .text,
 .sw-lightboard-math .katex .mord,
 .sw-lightboard-math .katex .mbin,
-.sw-lightboard-math .katex .mrel,
 .sw-lightboard-math .katex .mopen,
 .sw-lightboard-math .katex .mclose,
 .sw-lightboard-math .katex .mpunct,
@@ -176,6 +200,21 @@
   font-family: "KaTeX_Main" !important;
   font-weight: 400;
   font-style: normal;
+}
+
+/* Protect KaTeX relation & overlay glyphs (\neq, \leq, \geq, \approx, \equiv, \not\in) */
+.sw-lightboard-math .katex .mrel,
+.sw-lightboard-math .katex .mrel *,
+.sw-lightboard-math .katex .rlap,
+.sw-lightboard-math .katex .rlap *,
+.sw-lightboard-math .katex .llap,
+.sw-lightboard-math .katex .llap *,
+.sw-lightboard-math .katex .clap,
+.sw-lightboard-math .katex .clap * {
+  font-family: "KaTeX_Main" !important;
+  font-weight: 400;
+  font-style: normal;
+  letter-spacing: normal;
 }
 
 /* Protect explicit KaTeX semantic math alphabets (AMS, blackboard bold, calligraphic, etc.) */
@@ -249,7 +288,7 @@
   font-style: normal;
 }
 
-/* Match fraction bar & radical overline stroke weight to Caveat marker ink */
+/* Match fraction bar, overline, matrix lines & boxed frame stroke weight to Caveat marker ink */
 .sw-lightboard-math .katex .mfrac .frac-line {
   border-bottom-width: 0.082em !important;
   border-radius: 999px;
@@ -259,6 +298,68 @@
 .sw-lightboard-math .katex .underline .underline-line {
   border-bottom-width: 0.08em !important;
   border-radius: 999px;
+}
+
+.sw-lightboard-math .katex .hline,
+.sw-lightboard-math .katex .hdashline {
+  border-bottom-width: 0.068em !important;
+  border-radius: 999px;
+}
+
+.sw-lightboard-math .katex .mtable .vertical-separator {
+  border-right-width: 0.068em !important;
+  border-radius: 999px;
+}
+
+.sw-lightboard-math .katex .fbox,
+.sw-lightboard-math .katex .boxed {
+  border-width: 0.068em !important;
+  border-radius: 3px;
+}
+
+/* Unify ALL KaTeX CSS-border / line primitives with the active neon glow */
+.sw-lightboard-math .katex .mfrac .frac-line,
+.sw-lightboard-math .katex .overline .overline-line,
+.sw-lightboard-math .katex .underline .underline-line,
+.sw-lightboard-math .katex .sqrt .sqrt-line,
+.sw-lightboard-math .katex .hline,
+.sw-lightboard-math .katex .hdashline,
+.sw-lightboard-math .katex .vertical-separator,
+.sw-lightboard-math .katex .fbox,
+.sw-lightboard-math .katex .boxed,
+.sw-lightboard-math .katex .rule,
+.sw-lightboard-math .katex .sout {
+  box-shadow: var(--sw-math-box-glow, none);
+}
+
+/*
+ * Unify ALL KaTeX inline SVGs (\sqrt, \xrightarrow, \widehat, \widetilde, \overbrace, \underbrace, \cancel)
+ * with the active neon glow without leaking KaTeX's 400em stretchy tails or clipping the outer halo:
+ * - Standalone SVGs (\widehat, \widetilde, \cancel) receive the drop-shadow filter directly.
+ * - Cropped 400em containers (.hide-tail for \sqrt / \xrightarrow, and .stretchy brace groups for
+ *   \overbrace / \underbrace) preserve their internal overflow:hidden tail crop and apply the filter
+ *   on the container itself so the neon halo paints freely outside the cropped bounds.
+ */
+.sw-lightboard-math .katex svg {
+  filter: var(--sw-math-svg-glow, none);
+  overflow: visible;
+}
+
+.sw-lightboard-math .katex .hide-tail,
+.sw-lightboard-math .katex .stretchy:not(.fbox):not(.fcolorbox):not(.sout) {
+  filter: var(--sw-math-svg-glow, none);
+}
+
+.sw-lightboard-math .katex .hide-tail svg,
+.sw-lightboard-math .katex .stretchy svg {
+  filter: none;
+}
+
+/* Hollow \boxed / \fbox frame radiates neon symmetrically both outward and inward */
+.sw-lightboard-math .katex .fbox,
+.sw-lightboard-math .katex .boxed {
+  box-shadow: none;
+  filter: var(--sw-math-svg-glow, none);
 }
 
 .sw-lightboard-math .katex .sqrt svg path {

@@ -4,7 +4,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::annotations::{
-    build_demo_scene, AnnotationBatch, AnnotationStore, DemoScene, OverlaySnapshot,
+    build_demo_scene, AnnotationBatch, AnnotationStore, DemoScene, OverlaySnapshot, SurfaceTone,
 };
 use crate::config::{save_config, AppConfig};
 pub use crate::platform::HitRect;
@@ -121,9 +121,14 @@ fn cleanup_overlay_if_empty(app: &AppHandle, state: &ManagedState, snapshot: &Ov
         .expect("status_message lock poisoned") = None;
 }
 
-/// Updates the active desktop workspace in `AnnotationStore` and, when changed, immediately
-/// emits the filtered overlay snapshot/status and synchronizes click-to-dismiss binds.
+/// Updates the active desktop workspace in `AnnotationStore`, keeps the overlay layer synced to
+/// the focused monitor, and when the workspace changed, immediately emits the filtered overlay
+/// snapshot/status and synchronizes click-to-dismiss binds.
 pub fn on_workspace_changed(app: &AppHandle, next_ws: Option<String>) {
+    if let Some(overlay) = app.get_webview_window("overlay") {
+        platform::sync_window_to_focused_monitor(&overlay);
+    }
+
     let state = app.state::<ManagedState>();
     let changed = {
         let mut store = state.annotations.lock().expect("annotations lock poisoned");
@@ -146,10 +151,23 @@ pub fn on_workspace_changed(app: &AppHandle, next_ws: Option<String>) {
     platform::sync_click_to_dismiss_monitor(app, has_dismissable);
 }
 
+/// Re-reconciles Hyprland click-to-dismiss mouse binds immediately after `hyprctl reload` wipes
+/// dynamic runtime binds.
+pub fn on_hyprland_config_reloaded(app: &AppHandle) {
+    let state = app.state::<ManagedState>();
+    let has_dismissable = state
+        .annotations
+        .lock()
+        .expect("annotations lock poisoned")
+        .has_dismiss_on_click();
+    platform::resync_click_to_dismiss_monitor(app, has_dismissable);
+}
+
 pub fn apply_annotation_batch_with_workspace(
     app: &AppHandle,
     state: &ManagedState,
     batch: AnnotationBatch,
+    surface_tone: Option<SurfaceTone>,
     detected_workspace: Option<String>,
 ) -> OverlaySnapshot {
     let (snapshot, has_dismissable) = {
@@ -158,7 +176,7 @@ pub fn apply_annotation_batch_with_workspace(
             store.set_active_workspace(Some(ws));
         }
         let target_ws = store.active_workspace().map(str::to_string);
-        let snap = store.apply_batch(batch, target_ws);
+        let snap = store.apply_batch(batch, surface_tone, target_ws);
         let has_dismissable = store.has_dismiss_on_click();
         (snap, has_dismissable)
     };
@@ -177,7 +195,7 @@ pub fn apply_annotation_batch_inner(
     batch: AnnotationBatch,
 ) -> OverlaySnapshot {
     let current_ws = platform::active_workspace_id();
-    apply_annotation_batch_with_workspace(app, state, batch, current_ws)
+    apply_annotation_batch_with_workspace(app, state, batch, None, current_ws)
 }
 
 /// Handles a pass-through global click at normalized `0..1000` overlay coordinates.
@@ -271,7 +289,7 @@ pub fn load_demo_scene_with_workspace(
         .status_message
         .lock()
         .expect("status_message lock poisoned") = batch.summary.clone();
-    apply_annotation_batch_with_workspace(app, state, batch, detected_workspace)
+    apply_annotation_batch_with_workspace(app, state, batch, None, detected_workspace)
 }
 
 #[tauri::command]

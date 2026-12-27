@@ -38,7 +38,7 @@ use crate::annotations::{
 };
 use crate::capture::{capture_primary_monitor, CaptureOptions};
 use crate::commands::{
-    apply_annotation_batch_with_workspace, clear_annotations, dismiss_annotation,
+    apply_annotation_batch_with_workspace, clear_annotations, dismiss_annotation, emit_overlay,
     emit_overlay_capture_mask, handle_notify_click, load_demo_scene_with_workspace,
     on_workspace_changed, open_settings_window, set_overlay_interactive, ManagedState,
 };
@@ -1099,13 +1099,6 @@ async fn handle_apply_batch(app: &AppHandle, payload_json: &str) -> String {
         .flatten();
 
     let state = app.state::<ManagedState>();
-    if let Some(tone) = surface_tone {
-        state
-            .annotations
-            .lock()
-            .expect("annotations lock poisoned")
-            .set_surface_tone(tone);
-    }
 
     if let Some(overlay) = app.get_webview_window("overlay") {
         platform::sync_window_to_focused_monitor(&overlay);
@@ -1118,14 +1111,14 @@ async fn handle_apply_batch(app: &AppHandle, payload_json: &str) -> String {
         .filter(|s| !s.is_empty())
     {
         Some(summary) => format!("MCP: {summary}"),
-        None => format!("MCP: {} Annotation(en)", batch.annotations.len()),
+        None => format!("MCP: {} annotation(s)", batch.annotations.len()),
     };
     *state
         .status_message
         .lock()
         .expect("status_message lock poisoned") = Some(status_text);
 
-    let snap = apply_annotation_batch_with_workspace(app, &state, batch, current_ws);
+    let snap = apply_annotation_batch_with_workspace(app, &state, batch, surface_tone, current_ws);
     serde_json::to_string(&snap).unwrap_or_else(|_| "{}".into())
 }
 
@@ -1189,7 +1182,7 @@ async fn handle_capture(app: &AppHandle, payload_json: Option<&str>) -> String {
         Ok(Ok(None)) => {}
         Ok(Ok(Some(app_name))) => {
             return serde_json::json!({
-                "error": format!("Screenshot blockiert: Geschützte App sichtbar ({app_name})")
+                "error": format!("Capture blocked: protected app visible ({app_name})")
             })
             .to_string();
         }
@@ -1198,7 +1191,7 @@ async fn handle_capture(app: &AppHandle, payload_json: Option<&str>) -> String {
         }
         Err(join_err) => {
             return serde_json::json!({
-                "error": format!("Screenshot blockiert: Fensterprüfung fehlgeschlagen ({join_err})")
+                "error": format!("Capture blocked: window check failed ({join_err})")
             })
             .to_string();
         }
@@ -1255,11 +1248,22 @@ async fn handle_capture(app: &AppHandle, payload_json: Option<&str>) -> String {
 
     match capture_result {
         Ok(frame) => {
-            state
-                .annotations
-                .lock()
-                .expect("annotations lock poisoned")
-                .set_surface_tone(frame.surface_tone);
+            let updated_snapshot = {
+                let mut store = state.annotations.lock().expect("annotations lock poisoned");
+                if store.set_surface_tone(frame.surface_tone) {
+                    let snap = store.snapshot();
+                    if !snap.annotations.is_empty() {
+                        Some(snap)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            };
+            if let Some(snap) = updated_snapshot {
+                emit_overlay(app, &snap);
+            }
 
             let response = CaptureIpcResponse {
                 jpeg_base64: frame.jpeg_base64,
@@ -1331,11 +1335,9 @@ mod tests {
             Some("unknown command 'foo'")
         );
         assert_eq!(
-            extract_ipc_error(
-                r#"{"error":"Screenshot blockiert: Geschützte App sichtbar (1Password)"}"#
-            )
-            .as_deref(),
-            Some("Screenshot blockiert: Geschützte App sichtbar (1Password)")
+            extract_ipc_error(r#"{"error":"Capture blocked: protected app visible (1Password)"}"#)
+                .as_deref(),
+            Some("Capture blocked: protected app visible (1Password)")
         );
         assert_eq!(extract_ipc_error(r#"{"annotations":[]}"#), None);
     }

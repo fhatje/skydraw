@@ -511,10 +511,12 @@ export function MathMarkdown({
       className="sw-marker-hand sw-lightboard-math overflow-visible text-[24px] leading-[1.28]"
       style={
         palette
-          ? {
+          ? ({
               color: palette.ink,
               textShadow: palette.textShadow,
-            }
+              "--sw-math-box-glow": palette.mathBoxGlow,
+              "--sw-math-svg-glow": palette.mathSvgGlow,
+            } as CSSProperties)
           : undefined
       }
     >
@@ -542,7 +544,7 @@ export function MathMarkdown({
           return (
             <div
               key={idx}
-              className={`${animClass} ${backdropClass} mt-2 mb-2 max-w-full overflow-x-auto overflow-y-hidden py-1`}
+              className={`${animClass} ${backdropClass} -mx-4 -my-2 overflow-visible px-4 py-3`}
               style={{
                 ...animStyle,
                 ...(palette
@@ -560,16 +562,22 @@ export function MathMarkdown({
           return (
             <blockquote
               key={idx}
-              className={`${animClass} ${backdropClass} mt-2 pl-3 italic break-words [overflow-wrap:anywhere]`}
-              style={{
-                ...animStyle,
-                ...(palette
-                  ? {
-                      borderLeft: `2.5px solid ${palette.neon}`,
-                    }
-                  : {}),
-              }}
+              className={`${animClass} ${backdropClass} relative mt-2 overflow-visible pl-4 italic break-words [overflow-wrap:anywhere]`}
+              style={animStyle}
             >
+              <span
+                aria-hidden
+                className="pointer-events-none absolute top-1 bottom-1 left-0 w-[3px] rounded-full"
+                style={
+                  palette
+                    ? {
+                        backgroundColor:
+                          surfaceTone === "light" ? palette.neon : palette.core,
+                        boxShadow: palette.mathBoxGlow,
+                      }
+                    : undefined
+                }
+              />
               {renderInline(block.content, palette)}
             </blockquote>
           );
@@ -589,7 +597,14 @@ export function MathMarkdown({
             >
               <span
                 className="inline-block w-6 shrink-0 text-right"
-                style={palette ? { color: palette.core } : undefined}
+                style={
+                  palette
+                    ? {
+                        color: palette.core,
+                        textShadow: palette.textShadow,
+                      }
+                    : undefined
+                }
                 aria-hidden={block.listContinuation ? true : undefined}
               >
                 {block.listMarker ?? ""}

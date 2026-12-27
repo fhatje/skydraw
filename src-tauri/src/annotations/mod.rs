@@ -73,6 +73,7 @@ mod tests {
                 remove_ids: vec![],
                 summary: Some("Workspace 4 walkthrough".into()),
             },
+            None,
             Some("hypr:4".into()),
         );
         assert_eq!(snap_a.annotations.len(), 2);
@@ -116,6 +117,7 @@ mod tests {
                 remove_ids: vec![],
                 summary: Some("On A".into()),
             },
+            None,
             Some("hypr:4".into()),
         );
 
@@ -128,6 +130,7 @@ mod tests {
                 remove_ids: vec![],
                 summary: Some("On B".into()),
             },
+            None,
             Some("hypr:1".into()),
         );
         assert_eq!(snap_b.annotations.len(), 1);
@@ -150,6 +153,7 @@ mod tests {
                 remove_ids: vec![],
                 summary: None,
             },
+            None,
             Some("hypr:4".into()),
         );
         assert!(cleared.annotations.is_empty());
@@ -175,6 +179,7 @@ mod tests {
                 remove_ids: vec![],
                 summary: Some("Two steps".into()),
             },
+            None,
             Some("hypr:4".into()),
         );
 
@@ -187,6 +192,7 @@ mod tests {
                 remove_ids: vec![],
                 summary: Some("On B".into()),
             },
+            None,
             Some("hypr:1".into()),
         );
 
@@ -231,10 +237,191 @@ mod tests {
                 summary: None,
             },
             None,
+            None,
         );
         assert_eq!(store.snapshot().annotations.len(), 1);
         store.set_active_workspace(Some("hypr:2".into()));
         assert_eq!(store.snapshot().annotations.len(), 1);
         assert_eq!(store.snapshot().annotations[0].id(), "global-1");
+    }
+
+    #[test]
+    fn surface_tone_is_isolated_per_workspace() {
+        let mut store = AnnotationStore::default();
+
+        // Workspace 2 is dark
+        store.set_active_workspace(Some("hypr:2".into()));
+        let snap_ws2 = store.apply_batch(
+            AnnotationBatch {
+                op: AnnotationOp::ReplaceAll,
+                annotations: vec![make_highlight("ws2-hl", 100.0, 100.0, false, None)],
+                remove_ids: vec![],
+                summary: Some("Dark WS 2".into()),
+            },
+            Some(SurfaceTone::Dark),
+            Some("hypr:2".into()),
+        );
+        assert_eq!(snap_ws2.surface_tone, SurfaceTone::Dark);
+
+        // Switch to Workspace 1 and draw with light surface_tone
+        store.set_active_workspace(Some("hypr:1".into()));
+        let snap_ws1 = store.apply_batch(
+            AnnotationBatch {
+                op: AnnotationOp::ReplaceAll,
+                annotations: vec![make_highlight("ws1-hl", 300.0, 300.0, false, None)],
+                remove_ids: vec![],
+                summary: Some("Light WS 1".into()),
+            },
+            Some(SurfaceTone::Light),
+            Some("hypr:1".into()),
+        );
+        assert_eq!(snap_ws1.surface_tone, SurfaceTone::Light);
+
+        // Switch back to Workspace 2 -> must still be Dark!
+        store.set_active_workspace(Some("hypr:2".into()));
+        assert_eq!(store.snapshot().surface_tone, SurfaceTone::Dark);
+
+        // set_surface_tone updates ONLY the active workspace and reports whether it changed
+        assert!(!store.set_surface_tone(SurfaceTone::Dark));
+        assert!(store.set_surface_tone(SurfaceTone::Light));
+        assert_eq!(store.snapshot().surface_tone, SurfaceTone::Light);
+
+        // Unseen Workspace 3 falls back to default (Dark)
+        store.set_active_workspace(Some("hypr:3".into()));
+        assert_eq!(store.snapshot().surface_tone, SurfaceTone::Dark);
+    }
+
+    #[test]
+    fn upsert_is_isolated_per_workspace_and_does_not_steal_matching_ids() {
+        let mut store = AnnotationStore::default();
+        store.set_active_workspace(Some("hypr:2".into()));
+        store.apply_batch(
+            AnnotationBatch {
+                op: AnnotationOp::ReplaceAll,
+                annotations: vec![make_highlight("two", 100.0, 100.0, false, None)],
+                remove_ids: vec![],
+                summary: Some("WS 2".into()),
+            },
+            None,
+            Some("hypr:2".into()),
+        );
+
+        // Upsert an annotation with the same id "two" on Workspace 1
+        store.set_active_workspace(Some("hypr:1".into()));
+        let snap_ws1 = store.apply_batch(
+            AnnotationBatch {
+                op: AnnotationOp::Upsert,
+                annotations: vec![make_highlight("two", 600.0, 600.0, true, None)],
+                remove_ids: vec![],
+                summary: Some("WS 1".into()),
+            },
+            None,
+            Some("hypr:1".into()),
+        );
+        assert_eq!(snap_ws1.annotations.len(), 1);
+        match &snap_ws1.annotations[0] {
+            Annotation::Highlight { rect, .. } => assert_eq!(rect.x, 600.0),
+            other => panic!("expected highlight, got {other:?}"),
+        }
+
+        // Workspace 2's "two" must still exist with its original coordinates!
+        store.set_active_workspace(Some("hypr:2".into()));
+        let snap_ws2 = store.snapshot();
+        assert_eq!(snap_ws2.annotations.len(), 1);
+        match &snap_ws2.annotations[0] {
+            Annotation::Highlight { rect, .. } => assert_eq!(rect.x, 100.0),
+            other => panic!("expected highlight, got {other:?}"),
+        }
+
+        // Upsert remove_ids on Workspace 1 must NOT delete "two" on Workspace 2
+        store.set_active_workspace(Some("hypr:1".into()));
+        let snap_ws1_removed = store.apply_batch(
+            AnnotationBatch {
+                op: AnnotationOp::Upsert,
+                annotations: vec![],
+                remove_ids: vec!["two".into()],
+                summary: None,
+            },
+            None,
+            Some("hypr:1".into()),
+        );
+        assert!(snap_ws1_removed.annotations.is_empty());
+
+        store.set_active_workspace(Some("hypr:2".into()));
+        assert_eq!(store.snapshot().annotations.len(), 1);
+        assert_eq!(store.snapshot().annotations[0].id(), "two");
+    }
+
+    #[test]
+    fn remove_op_is_isolated_per_workspace_and_preserves_same_id_on_other_workspaces() {
+        let mut store = AnnotationStore::default();
+
+        // Put "two" on WS 2 with its own summary
+        store.set_active_workspace(Some("hypr:2".into()));
+        store.apply_batch(
+            AnnotationBatch {
+                op: AnnotationOp::ReplaceAll,
+                annotations: vec![make_highlight("two", 120.0, 120.0, false, None)],
+                remove_ids: vec![],
+                summary: Some("WS 2 note".into()),
+            },
+            None,
+            Some("hypr:2".into()),
+        );
+
+        // Put a global (workspace-untagged) annotation as well
+        store.apply_batch(
+            AnnotationBatch {
+                op: AnnotationOp::Upsert,
+                annotations: vec![make_badge("global-pin", 40.0, 40.0, 1, false, None)],
+                remove_ids: vec![],
+                summary: None,
+            },
+            None,
+            None,
+        );
+
+        // Put colliding "two" + "ws1-keep" on WS 1
+        store.set_active_workspace(Some("hypr:1".into()));
+        store.apply_batch(
+            AnnotationBatch {
+                op: AnnotationOp::ReplaceAll,
+                annotations: vec![
+                    make_highlight("two", 640.0, 640.0, true, None),
+                    make_badge("ws1-keep", 500.0, 500.0, 2, false, None),
+                ],
+                remove_ids: vec![],
+                summary: Some("WS 1 note".into()),
+            },
+            None,
+            Some("hypr:1".into()),
+        );
+
+        // op: "remove" on WS 1 removes WS 1's "two" and global "global-pin",
+        // leaving "ws1-keep" on WS 1 and WS 2's "two" + summary untouched!
+        let snap_ws1 = store.apply_batch(
+            AnnotationBatch {
+                op: AnnotationOp::Remove,
+                annotations: vec![],
+                remove_ids: vec!["two".into(), "global-pin".into()],
+                summary: None,
+            },
+            None,
+            Some("hypr:1".into()),
+        );
+        let ws1_ids: Vec<&str> = snap_ws1.annotations.iter().map(Annotation::id).collect();
+        assert_eq!(ws1_ids, vec!["ws1-keep"]);
+        assert_eq!(snap_ws1.summary.as_deref(), Some("WS 1 note"));
+
+        // Verify WS 2 still has its own "two" with original coordinates and summary!
+        store.set_active_workspace(Some("hypr:2".into()));
+        let snap_ws2 = store.snapshot();
+        assert_eq!(snap_ws2.annotations.len(), 1);
+        assert_eq!(snap_ws2.annotations[0].id(), "two");
+        match &snap_ws2.annotations[0] {
+            Annotation::Highlight { rect, .. } => assert_eq!(rect.x, 120.0),
+            other => panic!("expected highlight, got {other:?}"),
+        }
+        assert_eq!(snap_ws2.summary.as_deref(), Some("WS 2 note"));
     }
 }

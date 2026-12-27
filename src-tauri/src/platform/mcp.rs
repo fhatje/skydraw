@@ -119,13 +119,20 @@ impl McpBackend for IpcBackend {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum StdinLineError {
+    Oversized(usize),
+    InvalidUtf8,
+}
+
 /// Reads a single newline-delimited UTF-8 line up to `max_bytes`.
-/// Returns `Ok(None)` on EOF, `Ok(Some(Ok(line)))` on success, or `Ok(Some(Err(max_bytes)))`
-/// after draining the remainder of an oversized line to the next `\n`.
+/// Returns `Ok(None)` on EOF, `Ok(Some(Ok(line)))` on success, `Ok(Some(Err(Oversized(max))))`
+/// after draining the remainder of an oversized line to the next `\n`, or
+/// `Ok(Some(Err(InvalidUtf8)))` when the raw byte line is not valid UTF-8.
 fn read_bounded_stdin_line<R: BufRead>(
     reader: &mut R,
     max_bytes: usize,
-) -> std::io::Result<Option<Result<String, usize>>> {
+) -> std::io::Result<Option<Result<String, StdinLineError>>> {
     let mut buf = Vec::new();
     let mut exceeded = false;
 
@@ -164,25 +171,23 @@ fn read_bounded_stdin_line<R: BufRead>(
     }
 
     if exceeded {
-        return Ok(Some(Err(max_bytes)));
+        return Ok(Some(Err(StdinLineError::Oversized(max_bytes))));
     }
-    let text = String::from_utf8(buf)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-    Ok(Some(Ok(text)))
+    match std::str::from_utf8(&buf) {
+        Ok(text) => Ok(Some(Ok(text.to_string()))),
+        Err(_) => Ok(Some(Err(StdinLineError::InvalidUtf8))),
+    }
 }
 
-/// Runs the blocking newline-delimited JSON-RPC 2.0 MCP server on `stdin` / `stdout`.
-pub fn run_stdio_server() -> i32 {
-    let stdin = std::io::stdin();
-    let stdout = std::io::stdout();
-    let mut reader = std::io::BufReader::new(stdin.lock());
-    let mut writer = stdout.lock();
-    let backend = IpcBackend;
-
+fn run_stdio_loop<R: BufRead, W: Write>(
+    reader: &mut R,
+    writer: &mut W,
+    backend: &dyn McpBackend,
+) -> i32 {
     loop {
-        match read_bounded_stdin_line(&mut reader, MAX_MCP_LINE_BYTES) {
+        match read_bounded_stdin_line(reader, MAX_MCP_LINE_BYTES) {
             Ok(None) => break, // EOF
-            Ok(Some(Err(limit))) => {
+            Ok(Some(Err(StdinLineError::Oversized(limit)))) => {
                 let err_resp = json_rpc_error(
                     Value::Null,
                     ERR_INVALID_REQUEST,
@@ -194,12 +199,21 @@ pub fn run_stdio_server() -> i32 {
                     }
                 }
             }
+            Ok(Some(Err(StdinLineError::InvalidUtf8))) => {
+                let err_resp =
+                    json_rpc_error(Value::Null, ERR_PARSE, "Parse error: invalid UTF-8 input");
+                if let Ok(encoded) = serde_json::to_string(&err_resp) {
+                    if writeln!(writer, "{encoded}").is_err() || writer.flush().is_err() {
+                        break;
+                    }
+                }
+            }
             Ok(Some(Ok(line))) => {
                 let trimmed = line.trim();
                 if trimmed.is_empty() {
                     continue;
                 }
-                if let Some(response) = handle_json_rpc_line(trimmed, &backend) {
+                if let Some(response) = handle_json_rpc_line(trimmed, backend) {
                     match serde_json::to_string(&response) {
                         Ok(encoded) => {
                             if writeln!(writer, "{encoded}").is_err() || writer.flush().is_err() {
@@ -220,6 +234,16 @@ pub fn run_stdio_server() -> i32 {
     }
 
     0
+}
+
+/// Runs the blocking newline-delimited JSON-RPC 2.0 MCP server on `stdin` / `stdout`.
+pub fn run_stdio_server() -> i32 {
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    let mut reader = std::io::BufReader::new(stdin.lock());
+    let mut writer = stdout.lock();
+    let backend = IpcBackend;
+    run_stdio_loop(&mut reader, &mut writer, &backend)
 }
 
 fn json_rpc_result(id: Value, result: Value) -> Value {
@@ -375,33 +399,64 @@ fn tool_definitions() -> Value {
 
     let annotation_item_schema = json!({
         "type": "object",
-        "description": "One visual annotation primitive (`arrow`, `highlight`, `step_badge`, or `callout`) in normalized 0..1000 coordinates. Aim arrow tips at target rims and place callouts in open whitespace.",
+        "description": "One visual annotation primitive in normalized 0..1000 coordinates. Required fields by kind: `arrow` requires `from` + `to`; `highlight` requires `rect`; `step_badge` requires `at` + `step`; `callout` requires `preferred_pos` + `body_markdown`. Aim arrow tips at target rims, avoid placing badge labels over body text, and place callouts in open whitespace.",
         "properties": {
             "kind": {
                 "type": "string",
-                "enum": ["arrow", "highlight", "step_badge", "callout"]
+                "enum": ["arrow", "highlight", "step_badge", "callout"],
+                "description": "Annotation primitive type. Required fields: arrow (`from`, `to`), highlight (`rect`), step_badge (`at`, `step`), callout (`preferred_pos`, `body_markdown`)."
             },
             "id": { "type": "string", "description": "Optional stable ID (auto-generated UUID if omitted or blank)." },
             "color": color_schema,
             "from": point_schema,
             "to": point_schema,
-            "curve": { "type": "number", "minimum": -1.0, "maximum": 1.0 },
-            "thickness": { "type": "number", "minimum": 2.0, "maximum": 16.0 },
-            "pulse_target": { "type": "boolean" },
+            "curve": {
+                "type": "number",
+                "minimum": -1.0,
+                "maximum": 1.0,
+                "description": "Arrow curvature offset (-1.0 to 1.0); defaults to a natural hand-drawn arc."
+            },
+            "thickness": {
+                "type": "number",
+                "minimum": 2.0,
+                "maximum": 16.0,
+                "description": "Arrow stroke width in logical px (2.0 to 16.0)."
+            },
+            "pulse_target": {
+                "type": "boolean",
+                "default": true,
+                "description": "Whether to play a brief 3-pulse target ping at the arrow tip (default: true)."
+            },
             "rect": rect_schema,
             "shape": { "type": "string", "enum": ["box", "circle", "underline"] },
             "at": point_schema,
             "step": { "type": "integer", "minimum": 1 },
-            "anchor": point_schema,
-            "preferred_pos": point_schema,
+            "anchor": {
+                "type": "object",
+                "description": "Optional target point (0..1000) connected to the callout card via a leader line; required when dismiss_on_click is true.",
+                "properties": {
+                    "x": { "type": "number", "minimum": 0, "maximum": 1000 },
+                    "y": { "type": "number", "minimum": 0, "maximum": 1000 }
+                },
+                "required": ["x", "y"]
+            },
+            "preferred_pos": {
+                "type": "object",
+                "description": "Preferred top-left callout card placement in 0..1000 coordinates (auto-adjusted to avoid overlap).",
+                "properties": {
+                    "x": { "type": "number", "minimum": 0, "maximum": 1000 },
+                    "y": { "type": "number", "minimum": 0, "maximum": 1000 }
+                },
+                "required": ["x", "y"]
+            },
             "title": { "type": "string" },
             "body_markdown": { "type": "string", "description": "Concise Markdown + KaTeX ($...$ inline, $$...$$ display math)." },
             "width_px": { "type": "integer", "minimum": 220, "maximum": 680 },
-            "label": { "type": "string" },
+            "label": { "type": "string", "description": "Short optional caption (avoid placing badge labels directly over body text)." },
             "dismiss_on_click": {
                 "type": "boolean",
                 "default": false,
-                "description": "When true, left- or right-clicking the marked target automatically dismisses this annotation (and all annotations sharing its `group`) while passing the click through to the app underneath. Keep false (default) for persistent explanations or math derivations."
+                "description": "When true, left- or right-clicking the marked target automatically dismisses this annotation (and all annotations sharing its `group`) while passing the click through to the app underneath. Ignored on callouts without `anchor`. Keep false (default) for persistent explanations or math derivations."
             },
             "group": {
                 "type": "string",
@@ -415,6 +470,12 @@ fn tool_definitions() -> Value {
         {
             "name": "capture_screen",
             "description": capture_screen_description_for(crate::platform::is_excluded_apps_supported()),
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false
+            },
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -435,7 +496,13 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "draw_annotations",
-            "description": "Draws curved arrows, highlights, numbered step badges, and Markdown/KaTeX callout cards directly onto the transparent click-through desktop overlay using normalized 0..1000 coordinates. Automatically starts the Overmark background daemon if needed. For multi-step click guidance, set `dismiss_on_click: true` with a shared `group` (e.g. 'step-1', 'step-2') per step so clicking the target (left or right click) auto-dismisses that step while passing the click through; keep `dismiss_on_click: false` (default) for persistent notes or math derivations. Use color 'coral' with a warning callout before any paid, binding, or destructive action.",
+            "description": "Draws curved arrows, highlights, numbered step badges, and Markdown/KaTeX callout cards directly onto the transparent click-through desktop overlay using normalized 0..1000 coordinates. Required fields by kind: arrow (`from`, `to`), highlight (`rect`), step_badge (`at`, `step`), callout (`preferred_pos`, `body_markdown`). Automatically starts the Overmark background daemon if needed. For multi-step click guidance, set `dismiss_on_click: true` with a shared `group` (e.g. 'step-1', 'step-2') per step so clicking the target (left or right click) auto-dismisses that step while passing the click through; keep `dismiss_on_click: false` (default) for persistent notes or math derivations. Use color 'coral' with a warning callout before any paid, binding, or destructive action.",
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": false,
+                "idempotentHint": false,
+                "openWorldHint": false
+            },
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -471,6 +538,12 @@ fn tool_definitions() -> Value {
         {
             "name": "get_overlay_state",
             "description": "Returns the current Overmark overlay snapshot and runtime status without starting the daemon if it is not running.",
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false
+            },
             "inputSchema": {
                 "type": "object",
                 "properties": {}
@@ -478,7 +551,13 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "clear_overlay",
-            "description": "Clears all currently visible annotations from the desktop overlay. Safe no-op if Overmark is not running.",
+            "description": "Clears all annotations across all workspaces from the desktop overlay. Safe no-op if Overmark is not running.",
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": true,
+                "idempotentHint": true,
+                "openWorldHint": false
+            },
             "inputSchema": {
                 "type": "object",
                 "properties": {}
@@ -487,6 +566,12 @@ fn tool_definitions() -> Value {
         {
             "name": "dismiss_annotation",
             "description": "Removes a single annotation by its ID from the desktop overlay.",
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": true,
+                "idempotentHint": true,
+                "openWorldHint": false
+            },
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -502,6 +587,12 @@ fn tool_definitions() -> Value {
         {
             "name": "set_overlay_interactive",
             "description": "Toggles full overlay interaction lock (true = interact with/copy/drag notes; false = click-through except active widget handles).",
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false
+            },
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -872,10 +963,7 @@ mod tests {
             surface_tone: Option<SurfaceTone>,
         ) -> Result<OverlaySnapshot, String> {
             let mut store = self.store.borrow_mut();
-            if let Some(tone) = surface_tone {
-                store.set_surface_tone(tone);
-            }
-            Ok(store.apply_batch(batch.clone(), None))
+            Ok(store.apply_batch(batch.clone(), surface_tone, None))
         }
 
         fn snapshot(&self) -> Result<OverlaySnapshot, String> {
@@ -1008,7 +1096,50 @@ mod tests {
                 tool["inputSchema"]["properties"].is_object(),
                 "tool {name} inputSchema.properties must be an object"
             );
+            for hint in [
+                "readOnlyHint",
+                "destructiveHint",
+                "idempotentHint",
+                "openWorldHint",
+            ] {
+                assert!(
+                    tool["annotations"][hint].is_boolean(),
+                    "tool {name} missing boolean annotations.{hint}"
+                );
+            }
         }
+
+        let draw_tool = tools
+            .iter()
+            .find(|t| t["name"] == "draw_annotations")
+            .unwrap();
+        let item_props =
+            &draw_tool["inputSchema"]["properties"]["annotations"]["items"]["properties"];
+        for field in [
+            "curve",
+            "thickness",
+            "anchor",
+            "preferred_pos",
+            "pulse_target",
+        ] {
+            assert!(
+                item_props[field]["description"]
+                    .as_str()
+                    .is_some_and(|d| !d.trim().is_empty()),
+                "draw_annotations item property '{field}' missing description"
+            );
+        }
+        assert_eq!(item_props["pulse_target"]["default"], json!(true));
+        assert!(draw_tool["description"]
+            .as_str()
+            .unwrap()
+            .contains("Required fields by kind"));
+
+        let clear_tool = tools.iter().find(|t| t["name"] == "clear_overlay").unwrap();
+        assert!(clear_tool["description"]
+            .as_str()
+            .unwrap()
+            .contains("all workspaces"));
     }
 
     #[test]
@@ -1107,7 +1238,7 @@ mod tests {
 
         // Excluded app blocks capture with isError: true
         *backend.capture_error.borrow_mut() =
-            Some("Screenshot blockiert: Geschützte App sichtbar (1Password)".into());
+            Some("Capture blocked: protected app visible (1Password)".into());
         let blocked = handle_json_rpc_line(
             r#"{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"capture_screen","arguments":{}}}"#,
             &backend,
@@ -1191,11 +1322,39 @@ mod tests {
         let input = b"0123456789abcdef\n{\"ok\":true}\n";
         let mut reader = std::io::BufReader::new(&input[..]);
         let first = read_bounded_stdin_line(&mut reader, 8).unwrap();
-        assert_eq!(first, Some(Err(8)));
+        assert_eq!(first, Some(Err(StdinLineError::Oversized(8))));
         let second = read_bounded_stdin_line(&mut reader, 64).unwrap();
         assert_eq!(second, Some(Ok("{\"ok\":true}\n".to_string())));
         let eof = read_bounded_stdin_line(&mut reader, 64).unwrap();
         assert_eq!(eof, None);
+    }
+
+    #[test]
+    fn invalid_utf8_on_mcp_stdin_returns_parse_error_and_continues_serving() {
+        let mut input = Vec::new();
+        input.extend_from_slice(b"\xff\xfe\xfd\n");
+        input.extend_from_slice(br#"{"jsonrpc":"2.0","id":77,"method":"ping"}"#);
+        input.push(b'\n');
+
+        let mut reader = std::io::BufReader::new(input.as_slice());
+        let mut output = Vec::new();
+        let backend = FakeBackend::new(false);
+
+        let exit_code = run_stdio_loop(&mut reader, &mut output, &backend);
+        assert_eq!(exit_code, 0);
+
+        let stdout_text = String::from_utf8(output).expect("MCP output must be valid UTF-8");
+        let lines: Vec<&str> = stdout_text.lines().collect();
+        assert_eq!(lines.len(), 2);
+
+        let err_resp: Value = serde_json::from_str(lines[0]).expect("valid error JSON");
+        assert_eq!(err_resp["jsonrpc"], "2.0");
+        assert_eq!(err_resp["id"], Value::Null);
+        assert_eq!(err_resp["error"]["code"], ERR_PARSE);
+
+        let ping_resp: Value = serde_json::from_str(lines[1]).expect("valid ping JSON");
+        assert_eq!(ping_resp["id"], 77);
+        assert_eq!(ping_resp["result"], json!({}));
     }
 
     #[test]

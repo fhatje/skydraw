@@ -1,15 +1,69 @@
 import { type CSSProperties, type KeyboardEvent, useId } from "react";
 
-import { clamp, toPixelPoint, type ViewportSize } from "@/lib/coords";
+import {
+  clamp,
+  toPixelPoint,
+  type PixelRect,
+  type ViewportSize,
+} from "@/lib/coords";
 import { getPalette } from "@/lib/palette";
 import { sketchCircle } from "@/lib/sketch";
 import type { StepBadgeAnnotation, SurfaceTone } from "@/schema/annotations";
+
+export interface StepBadgeLayout {
+  cx: number;
+  cy: number;
+  placeLeft: boolean;
+  maxLabelW: number;
+  labelRect: PixelRect | null;
+}
+
+/**
+ * Computes the exact circle center, label side (`placeLeft`), width budget (`maxLabelW`),
+ * and estimated bounding rectangle for a step badge label so layout collision avoidance
+ * matches rendered geometry.
+ */
+export function computeStepBadgeLayout(
+  annotation: StepBadgeAnnotation,
+  viewport: ViewportSize
+): StepBadgeLayout {
+  const pos = toPixelPoint(annotation.at, viewport);
+  const cx = clamp(pos.x, 30, Math.max(30, viewport.width - 30));
+  const cy = clamp(pos.y, 30, Math.max(30, viewport.height - 30));
+  const placeLeft = cx > viewport.width - 230;
+  const maxLabelW = placeLeft
+    ? Math.max(80, Math.min(240, Math.floor(cx - 30 - 12)))
+    : Math.max(80, Math.min(240, Math.floor(viewport.width - (cx + 30) - 12)));
+
+  if (!annotation.label) {
+    return { cx, cy, placeLeft, maxLabelW, labelRect: null };
+  }
+
+  const estW = clamp(annotation.label.length * 13 + 16, 64, maxLabelW);
+  const charsPerLine = Math.max(6, Math.floor(maxLabelW / 13));
+  const estLines = Math.max(
+    1,
+    Math.ceil(annotation.label.length / charsPerLine)
+  );
+  const estH = estLines * 34 + 6;
+  const x = placeLeft ? Math.max(12, cx - 30 - estW) : cx + 30;
+  const y = clamp(cy - estH / 2, 8, Math.max(8, viewport.height - estH - 8));
+
+  return {
+    cx,
+    cy,
+    placeLeft,
+    maxLabelW,
+    labelRect: { x, y, w: estW, h: estH },
+  };
+}
 
 interface Props {
   annotation: StepBadgeAnnotation;
   viewport: ViewportSize;
   order?: number;
   surfaceTone?: SurfaceTone;
+  enableDirectClickFallback?: boolean;
   onClickDismiss?: () => void;
   registerEl?: (el: HTMLElement | null) => void;
 }
@@ -24,19 +78,17 @@ export function StepBadgeOverlay({
   viewport,
   order = 0,
   surfaceTone = "dark",
+  enableDirectClickFallback = false,
   onClickDismiss,
   registerEl,
 }: Props) {
   const rawId = useId();
   const filterId = `sw-badge-neon-${rawId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
 
-  const pos = toPixelPoint(annotation.at, viewport);
-  const cx = clamp(pos.x, 30, Math.max(30, viewport.width - 30));
-  const cy = clamp(pos.y, 30, Math.max(30, viewport.height - 30));
-  const placeLeft = cx > viewport.width - 230;
-  const maxLabelW = placeLeft
-    ? Math.max(80, Math.min(240, Math.floor(cx - 30 - 12)))
-    : Math.max(80, Math.min(240, Math.floor(viewport.width - (cx + 30) - 12)));
+  const { cx, cy, placeLeft, maxLabelW } = computeStepBadgeLayout(
+    annotation,
+    viewport
+  );
 
   const palette = getPalette(annotation.color, surfaceTone);
   const isLight = surfaceTone === "light";
@@ -50,11 +102,13 @@ export function StepBadgeOverlay({
     padY: 0,
   });
 
-  const isDismissable = Boolean(annotation.dismiss_on_click);
+  const isDirectClickable = Boolean(
+    enableDirectClickFallback && annotation.dismiss_on_click
+  );
   const strokeWidth = 3.4;
 
   const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (!isDismissable || !onClickDismiss) return;
+    if (!isDirectClickable || !onClickDismiss) return;
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       e.stopPropagation();
@@ -70,23 +124,23 @@ export function StepBadgeOverlay({
         top: `${cy - 22}px`,
       }}
     >
-      {/* Only the 44x44 badge circle carries sw-write pop-in & optional click-to-dismiss hit target */}
+      {/* Only the 44x44 badge circle carries sw-write pop-in & optional direct-click fallback hit target */}
       <div
-        ref={isDismissable ? registerEl : undefined}
+        ref={isDirectClickable ? registerEl : undefined}
         onClick={
-          isDismissable && onClickDismiss
+          isDirectClickable && onClickDismiss
             ? (e) => {
                 e.stopPropagation();
                 onClickDismiss();
               }
             : undefined
         }
-        onKeyDown={isDismissable ? handleKeyDown : undefined}
-        role={isDismissable ? "button" : undefined}
-        tabIndex={isDismissable ? 0 : undefined}
-        title={isDismissable ? "Klicken zum Abhaken" : undefined}
+        onKeyDown={isDirectClickable ? handleKeyDown : undefined}
+        role={isDirectClickable ? "button" : undefined}
+        tabIndex={isDirectClickable ? 0 : undefined}
+        title={isDirectClickable ? "Click to dismiss" : undefined}
         className={`sw-write relative flex h-11 w-11 items-center justify-center overflow-visible ${
-          isDismissable
+          isDirectClickable
             ? "pointer-events-auto cursor-pointer transition-transform duration-150 hover:scale-105"
             : "pointer-events-none"
         }`}

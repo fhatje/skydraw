@@ -8,6 +8,7 @@ import {
   tokenizeInlineAtoms,
   wrapVisualLines,
 } from "../mathMarkdown";
+import { getPalette } from "../palette";
 
 function renderMath(content: string): string {
   return renderToStaticMarkup(
@@ -49,15 +50,47 @@ describe("MathMarkdown block parsing", () => {
     expect(html).not.toContain("katex-error");
   });
 
-  it("wraps display math containers safely and applies overflow-wrap to long URLs", () => {
+  it("renders display math unclipped so neon glow never hits a hard edge and wraps long URLs", () => {
     const longUrl = "https://example.com/" + "segment-".repeat(25);
     const html = renderMath(
       `${longUrl}\n$$\\sum_{k=1}^{\\infty} \\frac{1}{k^2} = \\frac{\\pi^2}{6}$$`
     );
-    expect(html).toContain("overflow-x-auto");
-    expect(html).toContain("max-w-full");
+    expect(html).toContain("overflow-visible");
+    expect(html).not.toContain("overflow-y-hidden");
+    expect(html).not.toContain("overflow-x-auto");
     expect(html).toContain("break-words");
     expect(html).toContain("[overflow-wrap:anywhere]");
+  });
+
+  it("exposes neon math box/svg glow CSS variables on dark mode and disables them on light mode", () => {
+    const darkPalette = getPalette("cyan", "dark");
+    const lightPalette = getPalette("cyan", "light");
+    const sample =
+      "> Note with $E_n = -\\frac{13.6}{n^2}$ and `code`\n\n$$x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$$";
+
+    const darkHtml = renderToStaticMarkup(
+      createElement(MathMarkdown, {
+        content: sample,
+        palette: darkPalette,
+        surfaceTone: "dark",
+        animate: false,
+      })
+    );
+    expect(darkHtml).toContain("--sw-math-box-glow:");
+    expect(darkHtml).toContain("--sw-math-svg-glow:");
+    expect(darkHtml).toContain("drop-shadow(");
+    expect(darkHtml).toContain("box-shadow:");
+
+    const lightHtml = renderToStaticMarkup(
+      createElement(MathMarkdown, {
+        content: sample,
+        palette: lightPalette,
+        surfaceTone: "light",
+        animate: false,
+      })
+    );
+    expect(lightHtml).toContain("--sw-math-box-glow:none");
+    expect(lightHtml).toContain("--sw-math-svg-glow:none");
   });
 });
 

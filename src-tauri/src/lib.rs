@@ -221,6 +221,53 @@ fn spawn_overlay_hit_tester(app: tauri::AppHandle) {
     });
 }
 
+#[cfg(unix)]
+fn spawn_unix_signal_handler(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        use tokio::signal::unix::{signal, SignalKind};
+
+        let mut sigterm = match signal(SignalKind::terminate()) {
+            Ok(s) => Some(s),
+            Err(err) => {
+                eprintln!("overmark: failed to register SIGTERM handler: {err}");
+                None
+            }
+        };
+        let mut sigint = match signal(SignalKind::interrupt()) {
+            Ok(s) => Some(s),
+            Err(err) => {
+                eprintln!("overmark: failed to register SIGINT handler: {err}");
+                None
+            }
+        };
+
+        let term_fut = async {
+            match sigterm.as_mut() {
+                Some(s) => s.recv().await,
+                None => std::future::pending().await,
+            }
+        };
+        let int_fut = async {
+            match sigint.as_mut() {
+                Some(s) => s.recv().await,
+                None => std::future::pending().await,
+            }
+        };
+
+        tokio::select! {
+            _ = term_fut => {},
+            _ = int_fut => {},
+        }
+
+        let _ = tokio::task::spawn_blocking(|| {
+            platform::cleanup_click_to_dismiss_monitor();
+            platform::ipc_control::cleanup_ipc();
+        })
+        .await;
+        app.exit(0);
+    });
+}
+
 #[cfg(target_os = "linux")]
 fn silence_appindicator_deprecation_warning() {
     let _ = glib::log_set_handler(
@@ -284,6 +331,9 @@ pub fn run_with_options(open_settings: bool) {
 
             setup_tray(app)?;
             setup_shortcuts(app);
+            platform::cleanup_stale_hyprland_click_binds();
+            #[cfg(unix)]
+            spawn_unix_signal_handler(app.handle().clone());
             platform::ipc_control::spawn_ipc_server(app.handle().clone());
             platform::start_workspace_watcher(app.handle().clone());
             #[cfg(not(target_os = "linux"))]

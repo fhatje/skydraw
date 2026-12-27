@@ -30,6 +30,7 @@ pub struct PlatformCapabilities {
     pub click_through_supported: bool,
     pub capture_self_exclusion_supported: bool,
     pub excluded_apps_supported: bool,
+    pub global_click_dismiss_supported: bool,
     pub notes: Option<&'static str>,
 }
 
@@ -147,7 +148,7 @@ mod linux_state {
         super::hyprland_cursor_to_normalized(cursor_str, monitors_str)
     }
 
-    fn reconcile_hyprland_click_binds(exe_path: Option<&str>) {
+    fn reconcile_hyprland_click_binds(exe_path: Option<&str>, force_reconcile: bool) {
         if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none() {
             HYPR_CLICK_BINDS_ACTIVE.store(false, Ordering::SeqCst);
             return;
@@ -156,6 +157,13 @@ mod linux_state {
         let mut state = hypr_click_bind_state()
             .lock()
             .expect("hypr_click_bind_state poisoned");
+
+        if force_reconcile {
+            state.left_backend = None;
+            state.right_backend = None;
+            state.preferred_backend = None;
+            HYPR_CLICK_BINDS_ACTIVE.store(false, Ordering::SeqCst);
+        }
 
         loop {
             let desired = HYPR_CLICK_BINDS_DESIRED.load(Ordering::SeqCst);
@@ -173,23 +181,37 @@ mod linux_state {
                     if let Ok(out) = Command::new("hyprctl").args(["binds", "-j"]).output() {
                         if out.status.success() {
                             if let Ok(binds_json) = std::str::from_utf8(&out.stdout) {
-                                if state.left_backend.is_none()
-                                    && matches!(
-                                        super::hyprland_button_is_occupied(binds_json, "mouse:272"),
-                                        Ok(false)
-                                    )
-                                {
-                                    state.left_backend =
-                                        bind_hyprland_button(&mut state, "mouse:272", &exe);
+                                if state.left_backend.is_none() {
+                                    match super::hyprland_button_occupancy(binds_json, "mouse:272")
+                                    {
+                                        Ok(super::HyprBindOccupancy::Free) => {
+                                            state.left_backend =
+                                                bind_hyprland_button(&mut state, "mouse:272", &exe);
+                                        }
+                                        Ok(super::HyprBindOccupancy::OwnedByOvermark) => {
+                                            let backend = *state
+                                                .preferred_backend
+                                                .get_or_insert_with(detect_hyprland_bind_backend);
+                                            state.left_backend = Some(backend);
+                                        }
+                                        Ok(super::HyprBindOccupancy::OccupiedByOther) | Err(_) => {}
+                                    }
                                 }
-                                if state.right_backend.is_none()
-                                    && matches!(
-                                        super::hyprland_button_is_occupied(binds_json, "mouse:273"),
-                                        Ok(false)
-                                    )
-                                {
-                                    state.right_backend =
-                                        bind_hyprland_button(&mut state, "mouse:273", &exe);
+                                if state.right_backend.is_none() {
+                                    match super::hyprland_button_occupancy(binds_json, "mouse:273")
+                                    {
+                                        Ok(super::HyprBindOccupancy::Free) => {
+                                            state.right_backend =
+                                                bind_hyprland_button(&mut state, "mouse:273", &exe);
+                                        }
+                                        Ok(super::HyprBindOccupancy::OwnedByOvermark) => {
+                                            let backend = *state
+                                                .preferred_backend
+                                                .get_or_insert_with(detect_hyprland_bind_backend);
+                                            state.right_backend = Some(backend);
+                                        }
+                                        Ok(super::HyprBindOccupancy::OccupiedByOther) | Err(_) => {}
+                                    }
                                 }
                             }
                         }
@@ -215,14 +237,19 @@ mod linux_state {
         }
     }
 
-    pub fn sync_click_to_dismiss_monitor(app: &tauri::AppHandle, has_dismissable: bool) {
+    pub fn sync_click_to_dismiss_monitor_inner(
+        app: &tauri::AppHandle,
+        has_dismissable: bool,
+        force_reconcile: bool,
+    ) {
         use tauri::Manager as _;
 
         if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none() {
             return;
         }
         let prev_desired = HYPR_CLICK_BINDS_DESIRED.swap(has_dismissable, Ordering::SeqCst);
-        if prev_desired == has_dismissable
+        if !force_reconcile
+            && prev_desired == has_dismissable
             && HYPR_CLICK_BINDS_ACTIVE.load(Ordering::SeqCst) == has_dismissable
         {
             return;
@@ -231,13 +258,63 @@ mod linux_state {
             .try_state::<crate::commands::ManagedState>()
             .map(|s| s.executable_path.clone());
         tauri::async_runtime::spawn_blocking(move || {
-            reconcile_hyprland_click_binds(exe.as_deref());
+            reconcile_hyprland_click_binds(exe.as_deref(), force_reconcile);
         });
+    }
+
+    pub fn sync_click_to_dismiss_monitor(app: &tauri::AppHandle, has_dismissable: bool) {
+        sync_click_to_dismiss_monitor_inner(app, has_dismissable, false);
+    }
+
+    pub fn cleanup_stale_hyprland_click_binds() {
+        if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none() {
+            return;
+        }
+        let Ok(out) = Command::new("hyprctl").args(["binds", "-j"]).output() else {
+            return;
+        };
+        if !out.status.success() {
+            return;
+        }
+        let Ok(binds_json) = std::str::from_utf8(&out.stdout) else {
+            return;
+        };
+
+        let left_owned = matches!(
+            super::hyprland_button_occupancy(binds_json, "mouse:272"),
+            Ok(super::HyprBindOccupancy::OwnedByOvermark)
+        );
+        let right_owned = matches!(
+            super::hyprland_button_occupancy(binds_json, "mouse:273"),
+            Ok(super::HyprBindOccupancy::OwnedByOvermark)
+        );
+        if !left_owned && !right_owned {
+            return;
+        }
+
+        let mut state = hypr_click_bind_state()
+            .lock()
+            .expect("hypr_click_bind_state poisoned");
+        let backend = *state
+            .preferred_backend
+            .get_or_insert_with(detect_hyprland_bind_backend);
+        if left_owned {
+            unbind_hyprland_button(backend, "mouse:272");
+            state.left_backend = None;
+        }
+        if right_owned {
+            unbind_hyprland_button(backend, "mouse:273");
+            state.right_backend = None;
+        }
+        HYPR_CLICK_BINDS_ACTIVE.store(
+            state.left_backend.is_some() || state.right_backend.is_some(),
+            Ordering::SeqCst,
+        );
     }
 
     pub fn cleanup_click_to_dismiss_monitor() {
         HYPR_CLICK_BINDS_DESIRED.store(false, Ordering::SeqCst);
-        reconcile_hyprland_click_binds(None);
+        reconcile_hyprland_click_binds(None, false);
     }
 
     pub fn active_workspace_id() -> Option<String> {
@@ -251,9 +328,7 @@ mod linux_state {
 
             if let Some(ws) = super::parse_hyprland_active_workspace(None, monitors_json.as_deref())
             {
-                if ws.starts_with("hypr:special:") {
-                    return Some(ws);
-                }
+                return Some(ws);
             }
 
             let activeworkspace_json = Command::new("hyprctl")
@@ -321,7 +396,9 @@ mod linux_state {
                             Ok(0) => break,
                             Ok(_) => {
                                 backoff = Duration::from_millis(250);
-                                if super::is_workspace_change_event(&line) {
+                                if super::is_config_reloaded_event(&line) {
+                                    crate::commands::on_hyprland_config_reloaded(&app);
+                                } else if super::is_workspace_change_event(&line) {
                                     if let Ok(Some(ws)) =
                                         tokio::task::spawn_blocking(active_workspace_id).await
                                     {
@@ -361,17 +438,19 @@ mod linux_state {
         STATE.get_or_init(|| Mutex::new(OverlayInputState::default()))
     }
 
-    pub fn window_monitors() -> &'static Mutex<HashMap<String, String>> {
-        static STATE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    pub type WindowMonitorKey = (String, i32, i32);
+
+    pub fn window_monitors() -> &'static Mutex<HashMap<String, WindowMonitorKey>> {
+        static STATE: OnceLock<Mutex<HashMap<String, WindowMonitorKey>>> = OnceLock::new();
         STATE.get_or_init(|| Mutex::new(HashMap::new()))
     }
 
-    pub fn record_window_monitor(label: &str, monitor_name: Option<String>) {
-        if let Some(name) = monitor_name {
+    pub fn record_window_monitor(label: &str, monitor: Option<FocusedMonitor>) {
+        if let Some(m) = monitor {
             window_monitors()
                 .lock()
                 .expect("window_monitors poisoned")
-                .insert(label.to_string(), name);
+                .insert(label.to_string(), (m.name, m.logical_w, m.logical_h));
         }
     }
 
@@ -390,13 +469,11 @@ mod linux_state {
                 .args(["monitors", "-j"])
                 .output()
                 .map_err(|e| {
-                    format!(
-                        "Screenshot blockiert: Fensterprüfung fehlgeschlagen (hyprctl monitors: {e})"
-                    )
+                    format!("Capture blocked: window check failed (hyprctl monitors: {e})")
                 })?;
             if !monitors_out.status.success() {
                 return Err(format!(
-                    "Screenshot blockiert: Fensterprüfung fehlgeschlagen (hyprctl monitors exit {})",
+                    "Capture blocked: window check failed (hyprctl monitors exit {})",
                     monitors_out.status
                 ));
             }
@@ -404,25 +481,23 @@ mod linux_state {
                 .args(["clients", "-j"])
                 .output()
                 .map_err(|e| {
-                    format!(
-                        "Screenshot blockiert: Fensterprüfung fehlgeschlagen (hyprctl clients: {e})"
-                    )
+                    format!("Capture blocked: window check failed (hyprctl clients: {e})")
                 })?;
             if !clients_out.status.success() {
                 return Err(format!(
-                    "Screenshot blockiert: Fensterprüfung fehlgeschlagen (hyprctl clients exit {})",
+                    "Capture blocked: window check failed (hyprctl clients exit {})",
                     clients_out.status
                 ));
             }
 
             let monitors_str = std::str::from_utf8(&monitors_out.stdout).map_err(|e| {
                 format!(
-                    "Screenshot blockiert: Fensterprüfung fehlgeschlagen (ungültiges UTF-8 in hyprctl monitors: {e})"
+                    "Capture blocked: window check failed (invalid UTF-8 in hyprctl monitors: {e})"
                 )
             })?;
             let clients_str = std::str::from_utf8(&clients_out.stdout).map_err(|e| {
                 format!(
-                    "Screenshot blockiert: Fensterprüfung fehlgeschlagen (ungültiges UTF-8 in hyprctl clients: {e})"
+                    "Capture blocked: window check failed (invalid UTF-8 in hyprctl clients: {e})"
                 )
             })?;
 
@@ -434,20 +509,16 @@ mod linux_state {
                 .args(["-t", "get_tree"])
                 .output()
                 .map_err(|e| {
-                    format!(
-                        "Screenshot blockiert: Fensterprüfung fehlgeschlagen (swaymsg get_tree: {e})"
-                    )
+                    format!("Capture blocked: window check failed (swaymsg get_tree: {e})")
                 })?;
             if !output.status.success() {
                 return Err(format!(
-                    "Screenshot blockiert: Fensterprüfung fehlgeschlagen (swaymsg exit {})",
+                    "Capture blocked: window check failed (swaymsg exit {})",
                     output.status
                 ));
             }
             let tree: serde_json::Value = serde_json::from_slice(&output.stdout).map_err(|e| {
-                format!(
-                    "Screenshot blockiert: Fensterprüfung fehlgeschlagen (ungültiges swaymsg-JSON: {e})"
-                )
+                format!("Capture blocked: window check failed (invalid swaymsg JSON: {e})")
             })?;
             return Ok(find_excluded_in_sway_tree(&tree, excluded));
         }
@@ -458,6 +529,12 @@ mod linux_state {
     pub fn excluded_apps_supported() -> bool {
         std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
             || std::env::var_os("SWAYSOCK").is_some()
+    }
+
+    pub fn global_click_dismiss_supported() -> bool {
+        std::env::var("HYPRLAND_INSTANCE_SIGNATURE")
+            .ok()
+            .is_some_and(|s| !s.trim().is_empty())
     }
 
     fn find_excluded_in_sway_tree(node: &serde_json::Value, excluded: &[String]) -> Option<String> {
@@ -760,6 +837,12 @@ pub(crate) fn is_workspace_change_event(line: &str) -> bool {
         || trimmed.starts_with("activespecialv2>>")
 }
 
+/// Returns `true` iff a Hyprland `.socket2.sock` IPC event line indicates `hyprctl reload`.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn is_config_reloaded_event(line: &str) -> bool {
+    line.trim().starts_with("configreloaded>>")
+}
+
 #[cfg(any(target_os = "linux", test))]
 pub(crate) fn hyprland_socket2_path(
     xdg_runtime_dir: Option<&str>,
@@ -780,18 +863,59 @@ pub(crate) fn hyprland_socket2_path(
     )
 }
 
-/// Parses Hyprland `activeworkspace -j` and `monitors -j` JSON into a stable workspace key.
+#[cfg(any(target_os = "linux", test))]
+fn format_hyprland_workspace_key(ws: &serde_json::Value, is_special: bool) -> Option<String> {
+    if let Some(ws_id) = ws.get("id").and_then(|v| v.as_i64()).filter(|&id| id != 0) {
+        return Some(if is_special {
+            format!("hypr:special:{ws_id}")
+        } else {
+            format!("hypr:{ws_id}")
+        });
+    }
+    if let Some(name) = ws
+        .get("name")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if is_special {
+            let clean = name.strip_prefix("special:").unwrap_or(name).trim();
+            if !clean.is_empty() {
+                return Some(format!("hypr:special:{clean}"));
+            }
+        } else {
+            return Some(format!("hypr:{name}"));
+        }
+    }
+    if let Some(addr) = ws
+        .get("address")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if is_special {
+            let clean = addr.strip_prefix("special:").unwrap_or(addr).trim();
+            if !clean.is_empty() {
+                return Some(format!("hypr:special:{clean}"));
+            }
+        } else {
+            return Some(format!("hypr:{addr}"));
+        }
+    }
+    None
+}
+
+/// Parses Hyprland `monitors -j` (preferred, focused monitor) and optional `activeworkspace -j`
+/// fallback JSON into a stable workspace key.
 ///
-/// If a special workspace is currently open on the focused monitor (`specialWorkspace.id != 0`,
-/// or a non-empty `specialWorkspace.name` when `id` is omitted on newer Hyprland releases),
-/// returns `Some("hypr:special:<id_or_name>")`. Otherwise returns `Some("hypr:<ws_id>")`.
+/// Prioritizes the focused monitor's `specialWorkspace` (if open) and `activeWorkspace` from
+/// `monitors -j` so multi-monitor workspace keys never mismatch the focused monitor, and supports
+/// Hyprland 0.57+ workspaces that omit numeric `id`.
 #[cfg(any(target_os = "linux", test))]
 pub(crate) fn parse_hyprland_active_workspace(
     activeworkspace_json: Option<&str>,
     monitors_json: Option<&str>,
 ) -> Option<String> {
-    let mut fallback_monitor_ws: Option<String> = None;
-
     if let Some(monitors_raw) = monitors_json {
         if let Ok(val) = serde_json::from_str::<serde_json::Value>(monitors_raw) {
             if let Some(arr) = val.as_array() {
@@ -801,33 +925,14 @@ pub(crate) fn parse_hyprland_active_workspace(
                     .or_else(|| arr.first());
                 if let Some(mon) = focused {
                     if let Some(special) = mon.get("specialWorkspace") {
-                        if let Some(special_id) = special.get("id").and_then(|v| v.as_i64()) {
-                            if special_id != 0 {
-                                return Some(format!("hypr:special:{special_id}"));
-                            }
-                        } else if let Some(name) = special
-                            .get("name")
-                            .and_then(|v| v.as_str())
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                        {
-                            let clean = name.strip_prefix("special:").unwrap_or(name).trim();
-                            if !clean.is_empty() {
-                                return Some(format!("hypr:special:{clean}"));
-                            }
+                        if let Some(key) = format_hyprland_workspace_key(special, true) {
+                            return Some(key);
                         }
                     }
 
                     if let Some(active) = mon.get("activeWorkspace") {
-                        if let Some(ws_id) = active.get("id").and_then(|v| v.as_i64()) {
-                            fallback_monitor_ws = Some(format!("hypr:{ws_id}"));
-                        } else if let Some(name) = active
-                            .get("name")
-                            .and_then(|v| v.as_str())
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                        {
-                            fallback_monitor_ws = Some(format!("hypr:{name}"));
+                        if let Some(key) = format_hyprland_workspace_key(active, false) {
+                            return Some(key);
                         }
                     }
                 }
@@ -837,21 +942,13 @@ pub(crate) fn parse_hyprland_active_workspace(
 
     if let Some(aw_raw) = activeworkspace_json {
         if let Ok(val) = serde_json::from_str::<serde_json::Value>(aw_raw) {
-            if let Some(ws_id) = val.get("id").and_then(|v| v.as_i64()) {
-                return Some(format!("hypr:{ws_id}"));
-            }
-            if let Some(name) = val
-                .get("name")
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                return Some(format!("hypr:{name}"));
+            if let Some(key) = format_hyprland_workspace_key(&val, false) {
+                return Some(key);
             }
         }
     }
 
-    fallback_monitor_ws
+    None
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -980,6 +1077,9 @@ pub(crate) fn hyprland_status_uses_lua(status_output: &str) -> bool {
 }
 
 #[cfg(any(target_os = "linux", test))]
+const OVERMARK_CLICK_BIND_DESC: &str = "overmark-click-dismiss";
+
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn hyprland_classic_bind_spec(button: &str, exe: &str) -> String {
     let quoted_exe = shell_single_quote(exe);
     format!(", {button}, exec, {quoted_exe} --click")
@@ -994,9 +1094,10 @@ pub(crate) fn hyprland_classic_unbind_spec(button: &str) -> String {
 pub(crate) fn hyprland_lua_bind_script(button: &str, exe: &str) -> String {
     let cmd = format!("{} --click", shell_single_quote(exe));
     format!(
-        "hl.bind({}, hl.dsp.exec_raw({}), {{ non_consuming = true }})",
+        "hl.bind({}, hl.dsp.exec_raw({}), {{ non_consuming = true, description = {} }})",
         lua_double_quote(button),
         lua_double_quote(&cmd),
+        lua_double_quote(OVERMARK_CLICK_BIND_DESC),
     )
 }
 
@@ -1097,24 +1198,62 @@ pub(crate) fn hyprland_cursor_to_normalized(
     Some((norm_x, norm_y))
 }
 
-/// Checks `hyprctl binds -j` JSON for any unmodified (`modmask == 0`, default submap) bind on
+#[cfg(any(target_os = "linux", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HyprBindOccupancy {
+    Free,
+    OwnedByOvermark,
+    OccupiedByOther,
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn is_overmark_click_bind(bind: &serde_json::Value) -> bool {
+    let desc = bind
+        .get("description")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("");
+    if desc == OVERMARK_CLICK_BIND_DESC {
+        return true;
+    }
+    let arg = bind.get("arg").and_then(|v| v.as_str()).unwrap_or("");
+    let arg_lower = arg.to_ascii_lowercase();
+    arg_lower.contains("--click") && arg_lower.contains("overmark")
+}
+
+/// Classifies `hyprctl binds -j` JSON for unmodified (`modmask == 0`, default submap) binds on
 /// `button` (e.g. `"mouse:272"` or `"mouse:273"`). Modified binds like Super+Click (`modmask == 64`)
 /// are ignored so Overmark never conflicts with user shortcuts.
 #[cfg(any(target_os = "linux", test))]
-pub(crate) fn hyprland_button_is_occupied(binds_json: &str, button: &str) -> Result<bool, String> {
+pub(crate) fn hyprland_button_occupancy(
+    binds_json: &str,
+    button: &str,
+) -> Result<HyprBindOccupancy, String> {
     let val: serde_json::Value =
         serde_json::from_str(binds_json).map_err(|e| format!("invalid hyprctl binds JSON: {e}"))?;
     let binds = val
         .as_array()
         .ok_or_else(|| "hyprctl binds JSON is not an array".to_string())?;
 
-    let occupied = binds.iter().any(|b| {
+    let mut found_overmark = false;
+    for b in binds {
         let modmask = b.get("modmask").and_then(|v| v.as_i64()).unwrap_or(-1);
         let submap = b.get("submap").and_then(|v| v.as_str()).unwrap_or("");
         let key = b.get("key").and_then(|v| v.as_str()).unwrap_or("");
-        modmask == 0 && submap.is_empty() && key.eq_ignore_ascii_case(button)
-    });
-    Ok(occupied)
+        if modmask == 0 && submap.is_empty() && key.eq_ignore_ascii_case(button) {
+            if is_overmark_click_bind(b) {
+                found_overmark = true;
+            } else {
+                return Ok(HyprBindOccupancy::OccupiedByOther);
+            }
+        }
+    }
+
+    if found_overmark {
+        Ok(HyprBindOccupancy::OwnedByOvermark)
+    } else {
+        Ok(HyprBindOccupancy::Free)
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -1359,6 +1498,23 @@ pub fn sync_click_to_dismiss_monitor(app: &tauri::AppHandle, has_dismissable: bo
     windows_click_monitor::sync(app, has_dismissable);
 }
 
+/// Forces re-reconciliation of the platform click monitor (e.g. after `hyprctl reload` clears
+/// dynamic runtime mouse binds on Hyprland).
+pub fn resync_click_to_dismiss_monitor(app: &tauri::AppHandle, has_dismissable: bool) {
+    #[cfg(target_os = "linux")]
+    linux_state::sync_click_to_dismiss_monitor_inner(app, has_dismissable, true);
+
+    #[cfg(not(target_os = "linux"))]
+    sync_click_to_dismiss_monitor(app, has_dismissable);
+}
+
+/// Cleans up any stale Overmark-owned Hyprland `modmask == 0` mouse binds left behind by a prior
+/// SIGKILL or crash before registering new binds on startup.
+pub fn cleanup_stale_hyprland_click_binds() {
+    #[cfg(target_os = "linux")]
+    linux_state::cleanup_stale_hyprland_click_binds();
+}
+
 /// Tears down any active pass-through global click monitor (e.g. unbinds dynamic Hyprland
 /// `bindn` hooks) during application shutdown.
 pub fn cleanup_click_to_dismiss_monitor() {
@@ -1393,8 +1549,13 @@ pub fn match_excluded_app(excluded: &[String], candidates: &[&str]) -> Option<St
 }
 
 /// Parses Hyprland `monitors -j` and `clients -j` JSON payloads and returns any matching
-/// excluded app visible on an active workspace, an open special workspace (`id != 0`), or
-/// pinned across workspaces. Fails closed (`Err`) on invalid JSON.
+/// excluded app visible on an active workspace, an open special workspace, a named workspace, or
+/// pinned across workspaces.
+///
+/// Supports both legacy numeric workspace `id`s and Hyprland 0.57+ workspace objects that omit
+/// `id` and identify workspaces by `name` and/or `address`. Fails closed (`Err`) on invalid JSON,
+/// and fails closed (`Ok(Some(matched))`) if a mapped excluded client has no resolvable workspace
+/// identifier at all.
 #[cfg(any(target_os = "linux", test))]
 pub(crate) fn detect_hyprland_excluded_from_json(
     monitors_json: &str,
@@ -1406,42 +1567,50 @@ pub(crate) fn detect_hyprland_excluded_from_json(
     }
 
     let monitors_val: serde_json::Value = serde_json::from_str(monitors_json).map_err(|e| {
-        format!(
-            "Screenshot blockiert: Fensterprüfung fehlgeschlagen (ungültiges monitors-JSON: {e})"
-        )
+        format!("Capture blocked: window check failed (invalid monitors JSON: {e})")
     })?;
     let monitors = monitors_val.as_array().ok_or_else(|| {
-        "Screenshot blockiert: Fensterprüfung fehlgeschlagen (monitors-JSON ist kein Array)"
-            .to_string()
+        "Capture blocked: window check failed (monitors JSON is not an array)".to_string()
     })?;
 
-    let clients_val: serde_json::Value = serde_json::from_str(clients_json).map_err(|e| {
-        format!(
-            "Screenshot blockiert: Fensterprüfung fehlgeschlagen (ungültiges clients-JSON: {e})"
-        )
-    })?;
+    let clients_val: serde_json::Value = serde_json::from_str(clients_json)
+        .map_err(|e| format!("Capture blocked: window check failed (invalid clients JSON: {e})"))?;
     let clients = clients_val.as_array().ok_or_else(|| {
-        "Screenshot blockiert: Fensterprüfung fehlgeschlagen (clients-JSON ist kein Array)"
-            .to_string()
+        "Capture blocked: window check failed (clients JSON is not an array)".to_string()
     })?;
 
     let mut visible_ws_ids = std::collections::HashSet::<i64>::new();
-    for monitor in monitors {
-        if let Some(active_id) = monitor
-            .get("activeWorkspace")
-            .and_then(|w| w.get("id"))
-            .and_then(|v| v.as_i64())
-        {
-            visible_ws_ids.insert(active_id);
+    let mut visible_ws_names = std::collections::HashSet::<String>::new();
+    let mut visible_ws_addresses = std::collections::HashSet::<String>::new();
+
+    let mut record_visible_ws = |ws: &serde_json::Value| {
+        if let Some(id) = ws.get("id").and_then(|v| v.as_i64()).filter(|&id| id != 0) {
+            visible_ws_ids.insert(id);
         }
-        if let Some(special_id) = monitor
-            .get("specialWorkspace")
-            .and_then(|w| w.get("id"))
-            .and_then(|v| v.as_i64())
+        if let Some(name) = ws
+            .get("name")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
         {
-            if special_id != 0 {
-                visible_ws_ids.insert(special_id);
-            }
+            visible_ws_names.insert(name.to_string());
+        }
+        if let Some(address) = ws
+            .get("address")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            visible_ws_addresses.insert(address.to_string());
+        }
+    };
+
+    for monitor in monitors {
+        if let Some(active) = monitor.get("activeWorkspace") {
+            record_visible_ws(active);
+        }
+        if let Some(special) = monitor.get("specialWorkspace") {
+            record_visible_ws(special);
         }
     }
 
@@ -1453,11 +1622,34 @@ pub(crate) fn detect_hyprland_excluded_from_json(
             .get("pinned")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
-        let ws_id = client
-            .get("workspace")
+
+        let ws = client.get("workspace");
+        let ws_id = ws
             .and_then(|w| w.get("id"))
-            .and_then(|v| v.as_i64());
-        let on_visible_ws = ws_id.is_some_and(|id| visible_ws_ids.contains(&id));
+            .and_then(|v| v.as_i64())
+            .filter(|&id| id != 0);
+        let ws_name = ws
+            .and_then(|w| w.get("name"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let ws_address = ws
+            .and_then(|w| w.get("address"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        let has_resolvable_ws = ws_id.is_some() || ws_name.is_some() || ws_address.is_some();
+        let on_visible_ws = if !has_resolvable_ws {
+            // Fail-closed: if a mapped client has no resolvable workspace identifier, treat it
+            // as potentially visible so excluded apps are never leaked.
+            true
+        } else {
+            ws_id.is_some_and(|id| visible_ws_ids.contains(&id))
+                || ws_name.is_some_and(|name| visible_ws_names.contains(name))
+                || ws_address.is_some_and(|addr| visible_ws_addresses.contains(addr))
+        };
+
         if !pinned && !on_visible_ws {
             continue;
         }
@@ -1508,19 +1700,21 @@ pub fn sync_window_to_focused_monitor(window: &WebviewWindow) {
             return;
         };
         let label = window.label().to_string();
+        let target_key = (focused.name, focused.logical_w, focused.logical_h);
         {
             let mut map = linux_state::window_monitors()
                 .lock()
                 .expect("window_monitors poisoned");
-            if map.get(&label).map(String::as_str) == Some(focused.name.as_str()) {
+            if map.get(&label) == Some(&target_key) {
                 return;
             }
-            map.insert(label.clone(), focused.name);
+            map.insert(label.clone(), target_key);
         }
 
         let win = window.clone();
         let _ = window.run_on_main_thread(move || {
-            use gtk::prelude::WidgetExt as _;
+            use gdk::prelude::MonitorExt as _;
+            use gtk::prelude::{GtkWindowExt as _, WidgetExt as _};
 
             let Ok(gtk_win) = win.gtk_window() else {
                 return;
@@ -1529,15 +1723,43 @@ pub fn sync_window_to_focused_monitor(window: &WebviewWindow) {
                 return;
             }
 
-            let (mon, _mon_w, _mon_h) = linux_state::resolve_gdk_monitor();
+            let (mon, mon_w, mon_h) = linux_state::resolve_gdk_monitor();
+            let (target_w, target_h) = match mon.as_ref() {
+                Some(gdk_mon) => {
+                    let geom = gdk_mon.geometry();
+                    (geom.width().max(1), geom.height().max(1))
+                }
+                None => (mon_w.max(1), mon_h.max(1)),
+            };
+
             let was_visible = gtk_win.is_visible();
             if was_visible {
                 gtk_win.hide();
             }
             layer_shell::set_monitor(&gtk_win, mon.as_ref());
+            layer_shell::set_anchor(&gtk_win, layer_shell::Edge::Top, true);
+            layer_shell::set_anchor(&gtk_win, layer_shell::Edge::Bottom, true);
+            layer_shell::set_anchor(&gtk_win, layer_shell::Edge::Left, true);
+            layer_shell::set_anchor(&gtk_win, layer_shell::Edge::Right, true);
+            layer_shell::set_exclusive_zone(&gtk_win, -1);
+
+            // Allow GTK3 to shrink cleanly when moving from a larger monitor to a smaller one.
+            gtk_win.set_resizable(true);
+            gtk_win.set_size_request(1, 1);
+            gtk_win.set_default_size(target_w, target_h);
+            gtk_win.resize(target_w, target_h);
+            gtk_win.queue_resize();
+
             if was_visible {
                 gtk_win.show();
+                gtk_win.resize(target_w, target_h);
+                gtk_win.queue_resize();
             }
+            let _ = win.set_size(Size::Logical(LogicalSize::new(
+                f64::from(target_w),
+                f64::from(target_h),
+            )));
+            linux_state::apply_overlay_input_region(&gtk_win);
         });
     }
 
@@ -1580,6 +1802,7 @@ pub fn capabilities() -> PlatformCapabilities {
             click_through_supported: true,
             capture_self_exclusion_supported: true,
             excluded_apps_supported: is_excluded_apps_supported(),
+            global_click_dismiss_supported: true,
             notes: None,
         }
     }
@@ -1592,6 +1815,7 @@ pub fn capabilities() -> PlatformCapabilities {
             click_through_supported: true,
             capture_self_exclusion_supported: true,
             excluded_apps_supported: is_excluded_apps_supported(),
+            global_click_dismiss_supported: true,
             notes: None,
         }
     }
@@ -1601,6 +1825,7 @@ pub fn capabilities() -> PlatformCapabilities {
         let is_wayland = linux_state::is_wayland();
         let layer_active = linux_state::layer_shell_active();
         let excluded_apps_supported = is_excluded_apps_supported();
+        let global_click_dismiss_supported = linux_state::global_click_dismiss_supported();
         if is_wayland && layer_active {
             PlatformCapabilities {
                 os: "linux",
@@ -1608,6 +1833,7 @@ pub fn capabilities() -> PlatformCapabilities {
                 click_through_supported: true,
                 capture_self_exclusion_supported: true,
                 excluded_apps_supported,
+                global_click_dismiss_supported,
                 notes: Some(
                     "Native wlr-layer-shell overlay active. Bind compositor hotkeys to `overmark --clear` or `overmark --toggle-interact`.",
                 ),
@@ -1624,6 +1850,7 @@ pub fn capabilities() -> PlatformCapabilities {
                 click_through_supported: true,
                 capture_self_exclusion_supported: true,
                 excluded_apps_supported,
+                global_click_dismiss_supported,
                 notes: Some(note),
             }
         } else {
@@ -1633,6 +1860,7 @@ pub fn capabilities() -> PlatformCapabilities {
                 click_through_supported: true,
                 capture_self_exclusion_supported: true,
                 excluded_apps_supported,
+                global_click_dismiss_supported,
                 notes: None,
             }
         }
@@ -1664,12 +1892,21 @@ pub fn configure_overlay_window(window: &WebviewWindow, exclude_from_capture: bo
                 };
 
                 if initialized {
+                    use gdk::prelude::MonitorExt as _;
+
                     linux_state::LAYER_SHELL_ACTIVE
                         .store(true, std::sync::atomic::Ordering::Relaxed);
-                    let (mon, _w, _h) = linux_state::resolve_gdk_monitor();
+                    let (mon, mon_w, mon_h) = linux_state::resolve_gdk_monitor();
+                    let (target_w, target_h) = match mon.as_ref() {
+                        Some(gdk_mon) => {
+                            let geom = gdk_mon.geometry();
+                            (geom.width().max(1), geom.height().max(1))
+                        }
+                        None => (mon_w.max(1), mon_h.max(1)),
+                    };
                     linux_state::record_window_monitor(
                         window.label(),
-                        linux_state::focused_wayland_monitor().map(|m| m.name),
+                        linux_state::focused_wayland_monitor(),
                     );
                     layer_shell::set_namespace(&gtk_win, "overmark-overlay");
                     layer_shell::set_layer(&gtk_win, layer_shell::Layer::Overlay);
@@ -1681,6 +1918,12 @@ pub fn configure_overlay_window(window: &WebviewWindow, exclude_from_capture: bo
                     // Ignore top bar / dock exclusive zones so 0..1000 matches full-output captures 1:1.
                     layer_shell::set_exclusive_zone(&gtk_win, -1);
                     layer_shell::set_keyboard_mode(&gtk_win, layer_shell::KeyboardMode::None);
+
+                    gtk_win.set_resizable(true);
+                    gtk_win.set_size_request(1, 1);
+                    gtk_win.set_default_size(target_w, target_h);
+                    gtk_win.resize(target_w, target_h);
+                    gtk_win.queue_resize();
 
                     gtk_win.connect_map_event(|win, _| {
                         linux_state::apply_overlay_input_region(win);
@@ -1991,6 +2234,137 @@ mod tests {
     }
 
     #[test]
+    fn detects_hyprland_0_57_special_named_and_unresolvable_workspace_excluded_apps() {
+        let excluded = vec!["KeePassXC".to_string(), "1Password".to_string()];
+
+        // 1) Hyprland 0.57.2 visible special:vault WITHOUT numeric `id` -> BLOCKED
+        let monitors_special_open = r#"[
+            {
+                "name": "HEADLESS-1",
+                "activeWorkspace": {"id": 1, "name": "1"},
+                "specialWorkspace": {"address": "special:vault", "type": "special", "name": "special:vault"}
+            }
+        ]"#;
+        let clients_on_special = r#"[
+            {
+                "mapped": true,
+                "pinned": false,
+                "workspace": {"address": "special:vault", "type": "special", "name": "special:vault"},
+                "class": "foot",
+                "title": "KeePassXC - TestVault"
+            }
+        ]"#;
+        assert_eq!(
+            detect_hyprland_excluded_from_json(
+                monitors_special_open,
+                clients_on_special,
+                &excluded
+            )
+            .unwrap(),
+            Some("KeePassXC".to_string())
+        );
+
+        // 2) Closed special:vault (empty specialWorkspace on monitor) -> ALLOWED
+        let monitors_special_closed = r#"[
+            {
+                "name": "HEADLESS-1",
+                "activeWorkspace": {"id": 1, "name": "1"},
+                "specialWorkspace": {"address": "", "type": "", "name": ""}
+            }
+        ]"#;
+        assert_eq!(
+            detect_hyprland_excluded_from_json(
+                monitors_special_closed,
+                clients_on_special,
+                &excluded
+            )
+            .unwrap(),
+            None
+        );
+
+        // 3) Visible named workspace WITHOUT numeric `id` -> BLOCKED
+        let monitors_named_open = r#"[
+            {
+                "name": "HEADLESS-1",
+                "activeWorkspace": {"address": "name:secret", "name": "secret"},
+                "specialWorkspace": {"address": "", "type": "", "name": ""}
+            }
+        ]"#;
+        let clients_on_named = r#"[
+            {
+                "mapped": true,
+                "pinned": false,
+                "workspace": {"address": "name:secret", "name": "secret"},
+                "class": "1password",
+                "title": "Personal Vault"
+            }
+        ]"#;
+        assert_eq!(
+            detect_hyprland_excluded_from_json(monitors_named_open, clients_on_named, &excluded)
+                .unwrap(),
+            Some("1Password".to_string())
+        );
+
+        // 4) Client with missing or empty workspace object matching excluded_apps -> BLOCKED (fail-closed)
+        let clients_empty_ws = r#"[
+            {
+                "mapped": true,
+                "pinned": false,
+                "workspace": {},
+                "class": "org.keepassxc.KeePassXC",
+                "title": "KeePassXC"
+            }
+        ]"#;
+        assert_eq!(
+            detect_hyprland_excluded_from_json(
+                monitors_special_closed,
+                clients_empty_ws,
+                &excluded
+            )
+            .unwrap(),
+            Some("KeePassXC".to_string())
+        );
+
+        let clients_missing_ws = r#"[
+            {
+                "mapped": true,
+                "pinned": false,
+                "class": "1password",
+                "title": "Vault"
+            }
+        ]"#;
+        assert_eq!(
+            detect_hyprland_excluded_from_json(
+                monitors_special_closed,
+                clients_missing_ws,
+                &excluded
+            )
+            .unwrap(),
+            Some("1Password".to_string())
+        );
+
+        // Non-excluded client with empty workspace still allowed
+        let clients_safe_empty_ws = r#"[
+            {
+                "mapped": true,
+                "pinned": false,
+                "workspace": {"id": 0, "name": "", "address": ""},
+                "class": "firefox",
+                "title": "Docs"
+            }
+        ]"#;
+        assert_eq!(
+            detect_hyprland_excluded_from_json(
+                monitors_special_closed,
+                clients_safe_empty_ws,
+                &excluded
+            )
+            .unwrap(),
+            None
+        );
+    }
+
+    #[test]
     fn converts_hyprland_cursor_with_hidpi_offset_and_rotation() {
         let monitors = r#"[
             {
@@ -2036,23 +2410,49 @@ mod tests {
     }
 
     #[test]
-    fn checks_hyprland_binds_conflicts_without_tripping_on_super_click() {
+    fn classifies_hyprland_binds_occupancy_for_free_overmark_and_user_binds() {
         let super_only = r#"[
             {"modmask": 64, "submap": "", "key": "mouse:272", "dispatcher": "movewindow"},
             {"modmask": 64, "submap": "", "key": "mouse:273", "dispatcher": "resizewindow"},
             {"modmask": 0, "submap": "resize", "key": "mouse:272", "dispatcher": "submap"}
         ]"#;
-        assert!(!hyprland_button_is_occupied(super_only, "mouse:272").unwrap());
-        assert!(!hyprland_button_is_occupied(super_only, "mouse:273").unwrap());
+        assert_eq!(
+            hyprland_button_occupancy(super_only, "mouse:272").unwrap(),
+            HyprBindOccupancy::Free
+        );
+        assert_eq!(
+            hyprland_button_occupancy(super_only, "mouse:273").unwrap(),
+            HyprBindOccupancy::Free
+        );
 
-        let plain_left_occupied = r#"[
+        let plain_left_user = r#"[
             {"modmask": 64, "submap": "", "key": "mouse:272", "dispatcher": "movewindow"},
-            {"modmask": 0, "submap": "", "key": "mouse:272", "dispatcher": "exec"}
+            {"modmask": 0, "submap": "", "key": "mouse:272", "dispatcher": "exec", "arg": "notify-send hi", "description": ""}
         ]"#;
-        assert!(hyprland_button_is_occupied(plain_left_occupied, "mouse:272").unwrap());
-        assert!(!hyprland_button_is_occupied(plain_left_occupied, "mouse:273").unwrap());
+        assert_eq!(
+            hyprland_button_occupancy(plain_left_user, "mouse:272").unwrap(),
+            HyprBindOccupancy::OccupiedByOther
+        );
+        assert_eq!(
+            hyprland_button_occupancy(plain_left_user, "mouse:273").unwrap(),
+            HyprBindOccupancy::Free
+        );
 
-        assert!(hyprland_button_is_occupied("{invalid", "mouse:272").is_err());
+        // Overmark bind recognized by description OR by arg containing overmark + --click
+        let overmark_binds = r#"[
+            {"modmask": 0, "submap": "", "key": "mouse:272", "dispatcher": "execr", "arg": "'/usr/local/bin/om' --click", "description": "overmark-click-dismiss"},
+            {"modmask": 0, "submap": "", "key": "mouse:273", "dispatcher": "exec", "arg": "'/usr/bin/overmark' --click", "description": ""}
+        ]"#;
+        assert_eq!(
+            hyprland_button_occupancy(overmark_binds, "mouse:272").unwrap(),
+            HyprBindOccupancy::OwnedByOvermark
+        );
+        assert_eq!(
+            hyprland_button_occupancy(overmark_binds, "mouse:273").unwrap(),
+            HyprBindOccupancy::OwnedByOvermark
+        );
+
+        assert!(hyprland_button_occupancy("{invalid", "mouse:272").is_err());
     }
 
     #[test]
@@ -2092,7 +2492,7 @@ mod tests {
         assert_eq!(hyprland_classic_unbind_spec("mouse:272"), ", mouse:272");
         assert_eq!(
             hyprland_lua_bind_script("mouse:272", "/usr/bin/overmark"),
-            r#"hl.bind("mouse:272", hl.dsp.exec_raw("\'/usr/bin/overmark\' --click"), { non_consuming = true })"#
+            r#"hl.bind("mouse:272", hl.dsp.exec_raw("\'/usr/bin/overmark\' --click"), { non_consuming = true, description = "overmark-click-dismiss" })"#
         );
         assert_eq!(
             hyprland_lua_unbind_script("mouse:273"),
@@ -2108,7 +2508,8 @@ mod tests {
 
         let script = hyprland_lua_bind_script("mouse:272", tricky);
         assert!(script.starts_with(r#"hl.bind("mouse:272", hl.dsp.exec_raw(""#));
-        assert!(script.ends_with(r#""), { non_consuming = true })"#));
+        assert!(script
+            .ends_with(r#""), { non_consuming = true, description = "overmark-click-dismiss" })"#));
         assert!(!script.contains('\n'));
         assert!(!script.contains('\r'));
         assert!(!script.contains('\0'));
@@ -2186,6 +2587,28 @@ mod tests {
             Some("hypr:4".to_string())
         );
 
+        // Multi-monitor: focused monitor's activeWorkspace takes precedence over stale activeworkspace -j
+        let monitors_multi = r#"[
+            {"name":"QA","focused":false,"activeWorkspace":{"id":1,"name":"1"},"specialWorkspace":{"id":0,"name":""}},
+            {"name":"QB","focused":true,"activeWorkspace":{"id":2,"name":"2"},"specialWorkspace":{"id":0,"name":""}}
+        ]"#;
+        assert_eq!(
+            parse_hyprland_active_workspace(
+                Some(r#"{"id": 1, "name": "1"}"#),
+                Some(monitors_multi)
+            ),
+            Some("hypr:2".to_string())
+        );
+
+        // Hyprland 0.57.2 named activeWorkspace without numeric id
+        let monitors_named_ws = r#"[
+            {"name":"QA","focused":true,"activeWorkspace":{"address":"name:secret","name":"secret"},"specialWorkspace":{"address":"","type":"","name":""}}
+        ]"#;
+        assert_eq!(
+            parse_hyprland_active_workspace(None, Some(monitors_named_ws)),
+            Some("hypr:secret".to_string())
+        );
+
         // Invalid JSON returns None
         assert_eq!(
             parse_hyprland_active_workspace(Some("{bad"), Some("{bad")),
@@ -2227,6 +2650,12 @@ mod tests {
         ));
         assert!(!is_workspace_change_event("createworkspace>>5\n"));
         assert!(!is_workspace_change_event(""));
+
+        // Config reload events (P1-2)
+        assert!(is_config_reloaded_event("configreloaded>>\n"));
+        assert!(is_config_reloaded_event("configreloaded>>\r\n"));
+        assert!(!is_config_reloaded_event("workspace>>4\n"));
+        assert!(!is_config_reloaded_event(""));
 
         assert_eq!(
             hyprland_socket2_path(Some("/run/user/1000"), Some("abc_123")),

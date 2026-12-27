@@ -26,7 +26,10 @@ import {
   HighlightLabel,
   HighlightOverlay,
 } from "@/components/annotations/HighlightOverlay";
-import { StepBadgeOverlay } from "@/components/annotations/StepBadgeOverlay";
+import {
+  computeStepBadgeLayout,
+  StepBadgeOverlay,
+} from "@/components/annotations/StepBadgeOverlay";
 import {
   clamp,
   toPixelPoint,
@@ -39,6 +42,7 @@ import {
   type HitRect,
   onOverlayCaptureMask,
   onOverlayUpdate,
+  onStatusUpdate,
 } from "@/lib/ipc";
 import {
   inflateRect,
@@ -107,6 +111,8 @@ export function OverlayApp() {
   >({});
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [captureMasked, setCaptureMasked] = useState(false);
+  const [globalClickDismissSupported, setGlobalClickDismissSupported] =
+    useState(true);
   const [annotationKeys, setAnnotationKeys] = useState<
     Record<string, AnnotationKeyEntry>
   >({});
@@ -179,9 +185,28 @@ export function OverlayApp() {
       })
       .catch(() => {});
 
+    api
+      .getRuntimeState()
+      .then((state) => {
+        if (active) {
+          setGlobalClickDismissSupported(
+            state.platform.global_click_dismiss_supported
+          );
+        }
+      })
+      .catch(() => {});
+
     const unlistenPromise = onOverlayUpdate((next) => {
       if (!active) return;
       applySnapshot(next);
+    });
+
+    const unlistenStatusPromise = onStatusUpdate((state) => {
+      if (active) {
+        setGlobalClickDismissSupported(
+          state.platform.global_click_dismiss_supported
+        );
+      }
     });
 
     const unlistenMaskPromise = onOverlayCaptureMask((masked) => {
@@ -191,6 +216,7 @@ export function OverlayApp() {
     return () => {
       active = false;
       unlistenPromise.then((fn) => fn()).catch(() => {});
+      unlistenStatusPromise.then((fn) => fn()).catch(() => {});
       unlistenMaskPromise.then((fn) => fn()).catch(() => {});
     };
   }, [applySnapshot]);
@@ -220,6 +246,7 @@ export function OverlayApp() {
     viewport,
     dragOffsets,
     measuredHeights,
+    globalClickDismissSupported,
     syncHitRegions,
   ]);
 
@@ -379,6 +406,18 @@ export function OverlayApp() {
     return obs;
   }, [highlights, arrows, badges, snapshot.annotations, viewport]);
 
+  // Estimated rectangles for step badge labels so callouts & floating labels never overlap them
+  const stepBadgeLabelObstacles = useMemo(() => {
+    const rects: PixelRect[] = [];
+    for (const b of badges) {
+      const { labelRect } = computeStepBadgeLayout(b, viewport);
+      if (labelRect) {
+        rects.push(inflateRect(labelRect, 10));
+      }
+    }
+    return rects;
+  }, [badges, viewport]);
+
   // Base (pre-drag) callout placements with smart screen-wide distribution & real measured heights
   const baseCalloutPlacements = useMemo(() => {
     const callouts = snapshot.annotations.filter(
@@ -418,14 +457,23 @@ export function OverlayApp() {
         estimatedHeight,
         viewport,
         obstacles: targetObstacles,
-        softObstacles: placed.map((p) => inflateRect(p.baseRect, 18)),
+        softObstacles: [
+          ...stepBadgeLabelObstacles,
+          ...placed.map((p) => inflateRect(p.baseRect, 18)),
+        ],
         anchor: anchorPx,
         margin: 24,
       });
       placed.push({ annotation: c, baseRect, anchorPx });
     }
     return placed;
-  }, [snapshot.annotations, targetObstacles, measuredHeights, viewport]);
+  }, [
+    snapshot.annotations,
+    targetObstacles,
+    stepBadgeLabelObstacles,
+    measuredHeights,
+    viewport,
+  ]);
 
   // Apply live drag offsets to callouts (clamped strictly inside screen bounds)
   const calloutPlacements = useMemo(
@@ -507,9 +555,10 @@ export function OverlayApp() {
 
   // Collision-free placement for highlight & arrow labels so no label clips or covers targets/notes
   const { highlightLabelRects, arrowLabelRects } = useMemo(() => {
-    const soft: PixelRect[] = calloutPlacements.map((c) =>
-      inflateRect(c.rect, 14)
-    );
+    const soft: PixelRect[] = [
+      ...calloutPlacements.map((c) => inflateRect(c.rect, 14)),
+      ...stepBadgeLabelObstacles,
+    ];
     const hlRects: Record<string, PixelRect> = {};
     const alRects: Record<string, PixelRect> = {};
 
@@ -517,9 +566,10 @@ export function OverlayApp() {
       if (!h.label) continue;
       const r = toPixelRect(h.rect, viewport);
       const estW = clamp(h.label.length * 13 + 24, 110, 280);
-      const estH = 38;
+      const estLines = Math.max(1, Math.ceil(h.label.length / 20));
+      const estH = estLines * 34 + 6;
       const placed = resolveFloatingLabelRect({
-        preferredCenter: { x: r.x + estW / 2, y: r.y - 24 },
+        preferredCenter: { x: r.x + estW / 2, y: r.y - estH / 2 - 6 },
         width: estW,
         height: estH,
         viewport,
@@ -558,7 +608,14 @@ export function OverlayApp() {
     }
 
     return { highlightLabelRects: hlRects, arrowLabelRects: alRects };
-  }, [highlights, resolvedArrows, calloutPlacements, targetObstacles, viewport]);
+  }, [
+    highlights,
+    resolvedArrows,
+    calloutPlacements,
+    stepBadgeLabelObstacles,
+    targetObstacles,
+    viewport,
+  ]);
 
   const handleDismiss = (id: string) => {
     api.dismissAnnotation(id).catch((err) => {
@@ -731,25 +788,31 @@ export function OverlayApp() {
             registerEl={registerHitElement(`arrow-${annotation.id}`)}
           />
         ))}
-        {badges.map((b, i) => (
-          <StepBadgeOverlay
-            key={keyFor("sb", b.id)}
-            annotation={b}
-            viewport={viewport}
-            order={i}
-            surfaceTone={surfaceTone}
-            onClickDismiss={
-              b.dismiss_on_click
-                ? () => handleDismissClickTarget(b.id)
-                : undefined
-            }
-            registerEl={
-              b.dismiss_on_click
-                ? registerHitElement(`badge-${b.id}`)
-                : undefined
-            }
-          />
-        ))}
+        {badges.map((b, i) => {
+          const enableDirectClickFallback = !globalClickDismissSupported;
+          const allowDirectClick =
+            enableDirectClickFallback && Boolean(b.dismiss_on_click);
+          return (
+            <StepBadgeOverlay
+              key={keyFor("sb", b.id)}
+              annotation={b}
+              viewport={viewport}
+              order={i}
+              surfaceTone={surfaceTone}
+              enableDirectClickFallback={enableDirectClickFallback}
+              onClickDismiss={
+                allowDirectClick
+                  ? () => handleDismissClickTarget(b.id)
+                  : undefined
+              }
+              registerEl={
+                allowDirectClick
+                  ? registerHitElement(`badge-${b.id}`)
+                  : undefined
+              }
+            />
+          );
+        })}
       </div>
     </div>
   );

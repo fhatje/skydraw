@@ -211,11 +211,13 @@ export function HighlightLabel({
       : "sw-letter-backdrop";
 
   const writeDur = Math.min(320, Math.max(190, annotation.label.length * 13));
+  const fallbackLeft = Math.max(24, Math.min(viewport.width - 300, rect.x));
   const style = (
     labelRectOverride
       ? {
           left: `${labelRectOverride.x}px`,
           top: `${labelRectOverride.y}px`,
+          maxWidth: `${Math.min(280, Math.max(110, viewport.width - labelRectOverride.x - 16))}px`,
           color: palette.ink,
           textShadow: palette.textShadow,
           transform: "rotate(-1.6deg)",
@@ -223,8 +225,9 @@ export function HighlightLabel({
           "--sw-write-dur": `${writeDur}ms`,
         }
       : {
-          left: `${Math.max(24, Math.min(viewport.width - 200, rect.x))}px`,
+          left: `${fallbackLeft}px`,
           top: `${Math.max(24, rect.y - 38)}px`,
+          maxWidth: `${Math.min(280, Math.max(110, viewport.width - fallbackLeft - 16))}px`,
           color: palette.ink,
           textShadow: palette.textShadow,
           transform: "rotate(-1.6deg)",
@@ -235,7 +238,7 @@ export function HighlightLabel({
 
   return (
     <div
-      className={`sw-handwrite sw-marker-display ${backdropClass} pointer-events-none absolute overflow-visible whitespace-nowrap text-[27px] leading-none`}
+      className={`sw-handwrite sw-marker-display ${backdropClass} pointer-events-none absolute max-w-[280px] overflow-visible break-words text-[27px] leading-tight`}
       style={style}
     >
       {annotation.label}

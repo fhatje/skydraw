@@ -180,10 +180,12 @@ impl Annotation {
             }
             | Self::StepBadge {
                 dismiss_on_click, ..
-            }
-            | Self::Callout {
-                dismiss_on_click, ..
             } => *dismiss_on_click,
+            Self::Callout {
+                anchor,
+                dismiss_on_click,
+                ..
+            } => *dismiss_on_click && anchor.is_some(),
         }
     }
 
@@ -246,6 +248,7 @@ impl Annotation {
                 preferred_pos,
                 body_markdown,
                 width_px,
+                dismiss_on_click,
                 group,
                 ..
             } => {
@@ -254,6 +257,10 @@ impl Annotation {
                 }
                 if let Some(a) = anchor {
                     *a = a.clamped();
+                } else {
+                    // Callouts without an anchor point have no screen click target,
+                    // so never arm global click binds for them.
+                    *dismiss_on_click = false;
                 }
                 *preferred_pos = preferred_pos.clamped();
                 if let Some(w) = width_px {
@@ -270,53 +277,88 @@ impl Annotation {
 /// Returns all annotation IDs that should be dismissed for a pass-through click at normalized
 /// `(norm_x, norm_y)` coordinates (`0..1000`).
 ///
-/// Only annotations with `dismiss_on_click == true` can trigger a hit. If any directly hit
-/// annotation belongs to a non-empty `group`, every annotation sharing that group is dismissed
-/// together (deduplicated, preserving annotation order).
+/// Only annotations with `dismiss_on_click == true` can trigger a hit. When multiple targets have
+/// overlapping hit bounds (e.g. a click in a narrow gap between adjacent buttons), ONLY the single
+/// closest hit target is selected, and then expanded to every annotation sharing its non-empty
+/// `group` (deduplicated, preserving annotation order).
 pub fn find_dismiss_ids_at(annotations: &[Annotation], norm_x: f64, norm_y: f64) -> Vec<String> {
+    const HIGHLIGHT_HIT_PAD: f64 = 6.0;
+    const ARROW_TIP_HIT_RADIUS: f64 = 28.0;
+    const STEP_BADGE_HIT_RADIUS: f64 = 26.0;
+    const CALLOUT_ANCHOR_HIT_RADIUS: f64 = 28.0;
+
     if !norm_x.is_finite() || !norm_y.is_finite() {
         return Vec::new();
     }
 
-    let mut directly_hit_ids = std::collections::HashSet::<&str>::new();
-    let mut triggered_groups = std::collections::HashSet::<&str>::new();
+    let mut best_hit: Option<(&Annotation, (f64, f64))> = None;
 
     for ann in annotations {
         if !ann.dismiss_on_click() {
             continue;
         }
-        let hit = match ann {
+        let hit_dist = match ann {
             Annotation::Highlight { rect, .. } => {
-                norm_x >= rect.x - 10.0
-                    && norm_x <= rect.x + rect.w + 10.0
-                    && norm_y >= rect.y - 10.0
-                    && norm_y <= rect.y + rect.h + 10.0
+                if norm_x >= rect.x - HIGHLIGHT_HIT_PAD
+                    && norm_x <= rect.x + rect.w + HIGHLIGHT_HIT_PAD
+                    && norm_y >= rect.y - HIGHLIGHT_HIT_PAD
+                    && norm_y <= rect.y + rect.h + HIGHLIGHT_HIT_PAD
+                {
+                    let nearest_x = norm_x.clamp(rect.x, rect.x + rect.w);
+                    let nearest_y = norm_y.clamp(rect.y, rect.y + rect.h);
+                    let edge_dist = (norm_x - nearest_x).hypot(norm_y - nearest_y);
+                    let center_dist =
+                        (norm_x - (rect.x + rect.w * 0.5)).hypot(norm_y - (rect.y + rect.h * 0.5));
+                    Some((edge_dist, center_dist))
+                } else {
+                    None
+                }
             }
-            Annotation::Arrow { to, .. } => (norm_x - to.x).hypot(norm_y - to.y) <= 28.0,
-            Annotation::StepBadge { at, .. } => (norm_x - at.x).hypot(norm_y - at.y) <= 26.0,
+            Annotation::Arrow { to, .. } => {
+                let d = (norm_x - to.x).hypot(norm_y - to.y);
+                (d <= ARROW_TIP_HIT_RADIUS).then_some((d, d))
+            }
+            Annotation::StepBadge { at, .. } => {
+                let d = (norm_x - at.x).hypot(norm_y - at.y);
+                (d <= STEP_BADGE_HIT_RADIUS).then_some((d, d))
+            }
             Annotation::Callout {
                 anchor: Some(a), ..
-            } => (norm_x - a.x).hypot(norm_y - a.y) <= 28.0,
-            Annotation::Callout { anchor: None, .. } => false,
+            } => {
+                let d = (norm_x - a.x).hypot(norm_y - a.y);
+                (d <= CALLOUT_ANCHOR_HIT_RADIUS).then_some((d, d))
+            }
+            Annotation::Callout { anchor: None, .. } => None,
         };
-        if hit {
-            directly_hit_ids.insert(ann.id());
-            if let Some(g) = ann.group() {
-                triggered_groups.insert(g);
+
+        if let Some(dist) = hit_dist {
+            let is_closer = match best_hit {
+                None => true,
+                Some((_, best_dist)) => {
+                    dist.0.total_cmp(&best_dist.0).is_lt()
+                        || (dist.0.total_cmp(&best_dist.0).is_eq()
+                            && dist.1.total_cmp(&best_dist.1).is_lt())
+                }
+            };
+            if is_closer {
+                best_hit = Some((ann, dist));
             }
         }
     }
 
-    if directly_hit_ids.is_empty() {
+    let Some((winner, _)) = best_hit else {
         return Vec::new();
-    }
+    };
+
+    let winner_id = winner.id();
+    let winner_group = winner.group();
 
     let mut seen = std::collections::HashSet::<&str>::new();
     let mut result = Vec::new();
     for ann in annotations {
         let id = ann.id();
-        let in_triggered_group = ann.group().is_some_and(|g| triggered_groups.contains(g));
-        if (directly_hit_ids.contains(id) || in_triggered_group) && seen.insert(id) {
+        let in_winner_group = winner_group.is_some() && ann.group() == winner_group;
+        if (id == winner_id || in_winner_group) && seen.insert(id) {
             result.push(id.to_string());
         }
     }
@@ -794,9 +836,10 @@ pub struct AnnotationStore {
     entries: Vec<StoredAnnotation>,
     active_workspace: Option<String>,
     summary_by_workspace: HashMap<Option<String>, String>,
+    surface_tone_by_workspace: HashMap<Option<String>, SurfaceTone>,
+    default_surface_tone: SurfaceTone,
     interactive: bool,
     revision: u64,
-    surface_tone: SurfaceTone,
 }
 
 impl AnnotationStore {
@@ -832,6 +875,13 @@ impl AnnotationStore {
             .collect()
     }
 
+    pub fn surface_tone(&self) -> SurfaceTone {
+        self.surface_tone_by_workspace
+            .get(&self.active_workspace)
+            .copied()
+            .unwrap_or(self.default_surface_tone)
+    }
+
     pub fn snapshot(&self) -> OverlaySnapshot {
         OverlaySnapshot {
             annotations: self.visible_annotations(),
@@ -841,12 +891,21 @@ impl AnnotationStore {
                 .cloned(),
             interactive: self.interactive,
             revision: self.revision,
-            surface_tone: self.surface_tone,
+            surface_tone: self.surface_tone(),
         }
     }
 
-    pub fn set_surface_tone(&mut self, tone: SurfaceTone) {
-        self.surface_tone = tone;
+    /// Updates the surface tone for the currently active workspace ONLY (never overwriting other
+    /// workspaces). Returns `true` iff the effective tone changed (and bumps `revision`).
+    pub fn set_surface_tone(&mut self, tone: SurfaceTone) -> bool {
+        let prev = self.surface_tone();
+        self.surface_tone_by_workspace
+            .insert(self.active_workspace.clone(), tone);
+        let changed = prev != tone;
+        if changed {
+            self.revision += 1;
+        }
+        changed
     }
 
     pub fn set_interactive(&mut self, interactive: bool) -> OverlaySnapshot {
@@ -862,9 +921,14 @@ impl AnnotationStore {
     pub fn apply_batch(
         &mut self,
         batch: AnnotationBatch,
+        surface_tone: Option<SurfaceTone>,
         target_workspace: Option<String>,
     ) -> OverlaySnapshot {
         let target_ws = normalize_workspace_id(target_workspace);
+        if let Some(tone) = surface_tone {
+            self.surface_tone_by_workspace
+                .insert(target_ws.clone(), tone);
+        }
         match batch.op {
             AnnotationOp::ReplaceAll => {
                 self.entries.retain(|e| e.workspace != target_ws);
@@ -886,20 +950,11 @@ impl AnnotationStore {
             }
             AnnotationOp::Upsert => {
                 for incoming in batch.annotations.into_iter().map(Annotation::sanitized) {
-                    let existing_idx = self
-                        .entries
-                        .iter()
-                        .position(|e| {
-                            e.annotation.id() == incoming.id() && e.workspace == target_ws
-                        })
-                        .or_else(|| {
-                            self.entries
-                                .iter()
-                                .position(|e| e.annotation.id() == incoming.id())
-                        });
+                    let existing_idx = self.entries.iter().position(|e| {
+                        e.annotation.id() == incoming.id() && e.workspace == target_ws
+                    });
                     if let Some(idx) = existing_idx {
                         self.entries[idx].annotation = incoming;
-                        self.entries[idx].workspace = target_ws.clone();
                     } else {
                         self.entries.push(StoredAnnotation {
                             annotation: incoming,
@@ -908,20 +963,33 @@ impl AnnotationStore {
                     }
                 }
                 if !batch.remove_ids.is_empty() {
-                    self.entries
-                        .retain(|e| !batch.remove_ids.iter().any(|id| id == e.annotation.id()));
+                    self.entries.retain(|e| {
+                        let in_scope = e.workspace == target_ws || e.workspace.is_none();
+                        !(in_scope && batch.remove_ids.iter().any(|id| id == e.annotation.id()))
+                    });
                 }
                 if let Some(summary) = batch.summary {
                     self.summary_by_workspace.insert(target_ws, summary);
                 }
             }
             AnnotationOp::Remove => {
-                self.entries
-                    .retain(|e| !batch.remove_ids.iter().any(|id| id == e.annotation.id()));
+                self.entries.retain(|e| {
+                    let in_scope = e.workspace == target_ws || e.workspace.is_none();
+                    !(in_scope && batch.remove_ids.iter().any(|id| id == e.annotation.id()))
+                });
                 if let Some(summary) = batch.summary {
                     self.summary_by_workspace.insert(target_ws, summary);
-                } else if !self.has_visible_annotations() {
-                    self.summary_by_workspace.remove(&self.active_workspace);
+                } else {
+                    let has_remaining_on_target = self
+                        .entries
+                        .iter()
+                        .any(|e| e.workspace == target_ws || e.workspace.is_none());
+                    if !has_remaining_on_target {
+                        self.summary_by_workspace.remove(&target_ws);
+                    }
+                    if !self.has_visible_annotations() {
+                        self.summary_by_workspace.remove(&self.active_workspace);
+                    }
                 }
             }
             AnnotationOp::Clear => {
@@ -1159,6 +1227,7 @@ mod tests {
                 summary: Some("Initial".into()),
             },
             None,
+            None,
         );
 
         let snap = store.apply_batch(
@@ -1176,6 +1245,7 @@ mod tests {
                 remove_ids: vec!["s1".into()],
                 summary: Some("Updated".into()),
             },
+            None,
             None,
         );
 
@@ -1416,15 +1486,15 @@ mod tests {
             },
         ];
 
-        // 1) Highlight hit inside 10.0 padding (rect x=200..300, y=300..350 -> x=190, y=360 is on pad edge)
+        // 1) Highlight hit inside 6.0 padding (rect x=200..300, y=300..350 -> x=194, y=356 is on pad edge)
         // Expands to entire step-1 group in order while keeping step-2 intact.
         assert_eq!(
-            find_dismiss_ids_at(&annotations, 190.0, 360.0),
+            find_dismiss_ids_at(&annotations, 194.0, 356.0),
             vec!["s1-hl", "s1-arrow", "s1-badge"]
         );
 
-        // Just outside 10.0 padding -> miss
-        assert!(find_dismiss_ids_at(&annotations, 189.9, 325.0).is_empty());
+        // Just outside 6.0 padding -> miss
+        assert!(find_dismiss_ids_at(&annotations, 193.9, 325.0).is_empty());
 
         // 2) Arrow tip hit within 28.0 Euclidean distance -> expands step-1 group
         assert_eq!(
@@ -1519,6 +1589,7 @@ mod tests {
                 summary: Some("Steps".into()),
             },
             None,
+            None,
         );
 
         assert!(store.has_dismissable());
@@ -1568,5 +1639,121 @@ mod tests {
         assert_eq!(batch.annotations[0].group(), Some("step-1"));
         assert!(!batch.annotations[1].dismiss_on_click());
         assert_eq!(batch.annotations[1].group(), None);
+    }
+
+    #[test]
+    fn find_dismiss_ids_at_picks_only_single_closest_adjacent_target() {
+        let annotations = vec![
+            // Adjacent step-1 (x: 100..180) and step-2 (x: 188..268), 8-unit gap with overlapping 6-unit pads
+            Annotation::Highlight {
+                id: "s1-hl".into(),
+                rect: NormalizedRect {
+                    x: 100.0,
+                    y: 200.0,
+                    w: 80.0,
+                    h: 40.0,
+                },
+                shape: HighlightShape::Box,
+                label: None,
+                color: AnnotationColor::Amber,
+                dismiss_on_click: true,
+                group: Some("step-1".into()),
+            },
+            Annotation::StepBadge {
+                id: "s1-badge".into(),
+                at: NormalizedPoint::new(95.0, 195.0),
+                step: 1,
+                label: None,
+                color: AnnotationColor::Amber,
+                dismiss_on_click: false,
+                group: Some("step-1".into()),
+            },
+            Annotation::Highlight {
+                id: "s2-hl".into(),
+                rect: NormalizedRect {
+                    x: 188.0,
+                    y: 200.0,
+                    w: 80.0,
+                    h: 40.0,
+                },
+                shape: HighlightShape::Box,
+                label: None,
+                color: AnnotationColor::Cyan,
+                dismiss_on_click: true,
+                group: Some("step-2".into()),
+            },
+            Annotation::StepBadge {
+                id: "s2-badge".into(),
+                at: NormalizedPoint::new(183.0, 195.0),
+                step: 2,
+                label: None,
+                color: AnnotationColor::Cyan,
+                dismiss_on_click: false,
+                group: Some("step-2".into()),
+            },
+        ];
+
+        // Click at x=183 (3 units from step-1, 5 units from step-2) -> ONLY step-1 dismissed!
+        assert_eq!(
+            find_dismiss_ids_at(&annotations, 183.0, 220.0),
+            vec!["s1-hl", "s1-badge"]
+        );
+
+        // Click at x=185 (5 units from step-1, 3 units from step-2) -> ONLY step-2 dismissed!
+        assert_eq!(
+            find_dismiss_ids_at(&annotations, 185.0, 220.0),
+            vec!["s2-hl", "s2-badge"]
+        );
+    }
+
+    #[test]
+    fn callout_without_anchor_forces_dismiss_on_click_false() {
+        let raw = r#"{
+          "op": "replace_all",
+          "annotations": [
+            {
+              "kind": "callout",
+              "id": "unanchored",
+              "preferred_pos": { "x": 300, "y": 300 },
+              "body_markdown": "Floating note",
+              "dismiss_on_click": true
+            },
+            {
+              "kind": "callout",
+              "id": "anchored",
+              "anchor": { "x": 200, "y": 250 },
+              "preferred_pos": { "x": 300, "y": 300 },
+              "body_markdown": "Anchored note",
+              "dismiss_on_click": true
+            }
+          ]
+        }"#;
+        let batch = parse_batch_lenient(raw).expect("should parse");
+        assert!(!batch.annotations[0].dismiss_on_click());
+        assert!(batch.annotations[1].dismiss_on_click());
+
+        let mut store = AnnotationStore::default();
+        let snap = store.apply_batch(
+            AnnotationBatch {
+                op: AnnotationOp::ReplaceAll,
+                annotations: vec![Annotation::Callout {
+                    id: "c-no-anchor".into(),
+                    anchor: None,
+                    preferred_pos: NormalizedPoint::new(400.0, 400.0),
+                    title: None,
+                    body_markdown: "No anchor".into(),
+                    color: AnnotationColor::Violet,
+                    width_px: None,
+                    dismiss_on_click: true,
+                    group: None,
+                }],
+                remove_ids: vec![],
+                summary: None,
+            },
+            None,
+            None,
+        );
+        assert!(!snap.annotations[0].dismiss_on_click());
+        assert!(!store.has_dismiss_on_click());
     }
 }
