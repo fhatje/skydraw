@@ -23,12 +23,22 @@ This folder tracks manual and agent-assisted QA passes for **Pure-MCP Overmark o
   cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
   cargo test --manifest-path src-tauri/Cargo.toml
   ```
-- Launch development mode (`npm run tauri dev`) and verify production bundling (`npm run tauri build` -> `.app` / `.dmg` bundle with valid `icon.icns`).
-- **Code Signing Note**: For local verification on macOS, ad-hoc sign the built bundle so TCC Screen Recording permissions persist reliably:
-  ```bash
-  codesign --force --deep --sign - Overmark.app
-  ```
-  (Public releases require Apple Developer ID signing and notarization.)
+- Launch development mode (`npm run tauri dev`) and verify production bundling (`APPLE_SIGNING_IDENTITY="-" npm run tauri build` -> `.app` / `.dmg` bundle with valid `icon.icns`).
+- **Code Signing Note**: Signing `Overmark.app` *after* `npm run tauri build` does **not** repair the `.app` embedded inside the already-built `.dmg`. For clean local verification (so TCC Screen Recording permissions persist reliably and both the standalone `.app` and the mounted `.dmg` copy pass strict signature checks), use one of these workflows:
+  - **Recommended (ad-hoc sign before Tauri assembles the `.dmg`)**:
+    ```bash
+    APPLE_SIGNING_IDENTITY="-" npm run tauri build
+    codesign --verify --deep --strict src-tauri/target/release/bundle/macos/Overmark.app
+    ```
+    Mount the generated `.dmg` and run `codesign --verify --deep --strict` on the mounted `Overmark.app` as well.
+  - **Alternative (two-step `.app` -> sign -> verify -> package DMG from signed `.app`)**:
+    ```bash
+    npm run tauri build -- --bundles app
+    codesign --force --deep --sign - src-tauri/target/release/bundle/macos/Overmark.app
+    codesign --verify --deep --strict src-tauri/target/release/bundle/macos/Overmark.app
+    ```
+    Package any local DMG from that signed `Overmark.app`.
+  - Public distribution still requires an Apple Developer ID certificate and notarization (`notarytool`).
 
 ### 2. Stdio MCP Server (`overmark --mcp`) & macOS Unix Socket IPC
 - Run `overmark --mcp` directly (or connect it from Claude Desktop / Cursor / Codex CLI / Antigravity) while no Overmark daemon is running:

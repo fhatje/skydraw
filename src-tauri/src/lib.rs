@@ -259,8 +259,14 @@ pub fn run_with_options(open_settings: bool) {
 
             if let Some(overlay) = app.get_webview_window("overlay") {
                 platform::configure_overlay_window(&overlay, exclude_from_capture);
-                let _ = overlay.show();
-                let _ = platform::sync_overlay_input_regions(&overlay, false, false, &[]);
+                // On macOS, `configure_overlay_window` performs the full
+                // `level(25) -> set_size -> set_position -> show -> set_position -> click_through`
+                // sequence on one main-thread turn so `show()` never races ahead of window setup.
+                #[cfg(not(target_os = "macos"))]
+                {
+                    let _ = overlay.show();
+                    let _ = platform::sync_overlay_input_regions(&overlay, false, false, &[]);
+                }
             }
             if let Some(settings) = app.get_webview_window("settings") {
                 let settings_clone = settings.clone();

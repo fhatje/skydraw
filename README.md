@@ -35,7 +35,7 @@ Add Overmark to your MCP client configuration:
 
 | Tool | Purpose |
 | --- | --- |
-| `capture_screen` | Captures the active monitor as JPEG (`image/jpeg`) with a normalized `0..1000` coordinate reference grid by default (`with_grid`, `max_width`), automatically detects dark/light `surface_tone`, excludes Overmark's own overlay, and enforces `excluded_apps` privacy rules. |
+| `capture_screen` | Captures the active monitor as JPEG (`image/jpeg`) with a normalized `0..1000` coordinate reference grid by default (`with_grid`, `max_width`), automatically detects dark/light `surface_tone`, excludes Overmark's own overlay, and reports `excluded_apps_enforced` (`excluded_apps` blocking is actively enforced on Linux Hyprland/Sway; not yet enforced on macOS/Windows). |
 | `draw_annotations` | Draws curved `arrow`, `highlight`, `step_badge`, and Markdown/KaTeX `callout` annotations directly onto the transparent click-through overlay using `0..1000` coordinates (`op`, `annotations`, `remove_ids`, `summary`, `surface_tone`). |
 | `get_overlay_state` | Returns the current overlay snapshot and runtime status without starting the daemon if it is not running. |
 | `clear_overlay` | Clears all active on-screen annotations (safe no-op if the daemon is not running). |
@@ -68,11 +68,21 @@ Launching `overmark` runs the transparent click-through overlay, system tray, an
 
 ### macOS Permissions & Code Signing
 - **Screen Recording**: The first `capture_screen` call triggers macOS Screen Recording permission (`System Settings -> Privacy & Security -> Screen & System Audio Recording`). Grant access to `Overmark.app` (or your terminal for `tauri dev`) and restart the app.
-- **Local Verification Signing**: After `npm run tauri build`, ad-hoc sign the local `.app` bundle so macOS TCC permissions persist cleanly across launches:
-  ```bash
-  codesign --force --deep --sign - Overmark.app
-  ```
-- **Public Releases**: Distributable macOS builds should be signed with an Apple Developer ID certificate and notarized via `notarytool`.
+- **Local Verification Signing**: Signing `Overmark.app` *after* `npm run tauri build` does **not** repair the `.app` embedded inside the already-built `.dmg`. For clean local verification (persistent TCC permissions and strict signature verification on both the `.app` and the mounted `.dmg`), use one of these workflows:
+  - **Recommended (ad-hoc sign before Tauri assembles the `.dmg`)**:
+    ```bash
+    APPLE_SIGNING_IDENTITY="-" npm run tauri build
+    codesign --verify --deep --strict src-tauri/target/release/bundle/macos/Overmark.app
+    ```
+    Then mount the generated `.dmg` and verify the mounted `Overmark.app` with `codesign --verify --deep --strict` as well.
+  - **Two-step (`.app` bundle -> sign -> verify -> package DMG from the signed `.app`)**:
+    ```bash
+    npm run tauri build -- --bundles app
+    codesign --force --deep --sign - src-tauri/target/release/bundle/macos/Overmark.app
+    codesign --verify --deep --strict src-tauri/target/release/bundle/macos/Overmark.app
+    ```
+    Package any local DMG from that signed `Overmark.app` rather than from an unsigned build.
+- **Public Releases**: Ad-hoc signing (`-`) is for local verification only; distributable macOS builds still require an Apple Developer ID certificate and notarization via `notarytool`.
 
 ### Run Checks & Tests
 ```bash

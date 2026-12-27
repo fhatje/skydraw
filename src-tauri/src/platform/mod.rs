@@ -896,14 +896,14 @@ pub(crate) fn rect_point_to_normalized(
     Some((((px - rx) / rw) * 1000.0, ((py - ry) / rh) * 1000.0))
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HyprBindBackend {
     ClassicKeyword,
     LuaEval,
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 impl HyprBindBackend {
     pub(crate) fn other(self) -> Self {
         match self {
@@ -1557,6 +1557,20 @@ pub fn is_wayland_session() -> bool {
     false
 }
 
+/// Returns `true` when active `excluded_apps` screenshot blocking is enforced on the current
+/// OS/compositor (currently Hyprland and Sway on Linux). Matches `PlatformCapabilities::excluded_apps_supported`.
+pub fn is_excluded_apps_supported() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        linux_state::excluded_apps_supported()
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 pub fn capabilities() -> PlatformCapabilities {
     #[cfg(target_os = "macos")]
     {
@@ -1565,7 +1579,7 @@ pub fn capabilities() -> PlatformCapabilities {
             display_server: "quartz",
             click_through_supported: true,
             capture_self_exclusion_supported: true,
-            excluded_apps_supported: false,
+            excluded_apps_supported: is_excluded_apps_supported(),
             notes: None,
         }
     }
@@ -1577,7 +1591,7 @@ pub fn capabilities() -> PlatformCapabilities {
             display_server: "win32",
             click_through_supported: true,
             capture_self_exclusion_supported: true,
-            excluded_apps_supported: false,
+            excluded_apps_supported: is_excluded_apps_supported(),
             notes: None,
         }
     }
@@ -1586,7 +1600,7 @@ pub fn capabilities() -> PlatformCapabilities {
     {
         let is_wayland = linux_state::is_wayland();
         let layer_active = linux_state::layer_shell_active();
-        let excluded_apps_supported = linux_state::excluded_apps_supported();
+        let excluded_apps_supported = is_excluded_apps_supported();
         if is_wayland && layer_active {
             PlatformCapabilities {
                 os: "linux",
@@ -1682,8 +1696,8 @@ pub fn configure_overlay_window(window: &WebviewWindow, exclude_from_capture: bo
                 let scale = monitor.scale_factor();
                 let pos = monitor.position().to_logical::<f64>(scale);
                 let size = monitor.size().to_logical::<f64>(scale);
-                let _ = window.set_position(Position::Logical(LogicalPosition::new(pos.x, pos.y)));
                 let _ = window.set_size(Size::Logical(LogicalSize::new(size.width, size.height)));
+                let _ = window.set_position(Position::Logical(LogicalPosition::new(pos.x, pos.y)));
             }
             gtk_win.connect_map_event(|win, _| {
                 linux_state::apply_overlay_input_region(win);
@@ -1697,16 +1711,32 @@ pub fn configure_overlay_window(window: &WebviewWindow, exclude_from_capture: bo
     {
         let win = window.clone();
         let _ = window.run_on_main_thread(move || {
-            // IMPORTANT: Elevate window level BEFORE positioning/sizing so macOS AppKit does not
-            // clamp the window below the menu bar (~24-38px vertical drift).
+            // IMPORTANT: Run `level(25) -> set_size -> set_position -> show -> set_position ->
+            // set_ignore_cursor_events(true)` in one deterministic main-thread sequence:
+            // 1) Elevating window level before sizing/positioning prevents macOS AppKit from
+            //    clamping the overlay below the menu bar (~24-38pt vertical drift).
+            // 2) Calling `set_size` BEFORE `set_position` prevents AppKit/tao from computing
+            //    `origin.y` against the initial 800pt height and expanding upward to y = -369pt.
+            // 3) Re-applying `set_position` after `show()` guards against `orderFront` shifting
+            //    the frame origin.
             apply_os_overlay_flags_main_thread(&win, exclude_from_capture, 25);
 
-            if let Ok(Some(monitor)) = win.primary_monitor() {
+            let monitor_rect = win.primary_monitor().ok().flatten().map(|monitor| {
                 let scale = monitor.scale_factor();
                 let pos = monitor.position().to_logical::<f64>(scale);
                 let size = monitor.size().to_logical::<f64>(scale);
-                let _ = win.set_position(Position::Logical(LogicalPosition::new(pos.x, pos.y)));
+                (pos, size)
+            });
+
+            if let Some((pos, size)) = monitor_rect {
                 let _ = win.set_size(Size::Logical(LogicalSize::new(size.width, size.height)));
+                let _ = win.set_position(Position::Logical(LogicalPosition::new(pos.x, pos.y)));
+            }
+
+            let _ = win.show();
+
+            if let Some((pos, _size)) = monitor_rect {
+                let _ = win.set_position(Position::Logical(LogicalPosition::new(pos.x, pos.y)));
             }
 
             let _ = win.set_ignore_cursor_events(true);
@@ -1721,8 +1751,8 @@ pub fn configure_overlay_window(window: &WebviewWindow, exclude_from_capture: bo
             let scale = monitor.scale_factor();
             let pos = monitor.position().to_logical::<f64>(scale);
             let size = monitor.size().to_logical::<f64>(scale);
-            let _ = window.set_position(Position::Logical(LogicalPosition::new(pos.x, pos.y)));
             let _ = window.set_size(Size::Logical(LogicalSize::new(size.width, size.height)));
+            let _ = window.set_position(Position::Logical(LogicalPosition::new(pos.x, pos.y)));
         }
 
         let _ = window.set_ignore_cursor_events(true);

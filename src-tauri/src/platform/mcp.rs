@@ -330,6 +330,23 @@ fn handle_initialize(id: Value, params: Option<&Value>) -> Value {
     )
 }
 
+fn capture_screen_description_for(excluded_apps_enforced: bool) -> &'static str {
+    #[cfg(target_os = "linux")]
+    {
+        if excluded_apps_enforced {
+            "Captures the active monitor as a JPEG screenshot (with a 0..1000 coordinate reference grid by default) while excluding Overmark's overlay and actively enforcing excluded_apps screenshot blocking on Hyprland/Sway. Also detects dark/light surface_tone automatically and starts the Overmark background daemon if needed."
+        } else {
+            "Captures the active monitor as a JPEG screenshot (with a 0..1000 coordinate reference grid by default) while excluding Overmark's overlay. Automatic excluded_apps blocking is active on Hyprland/Sway and is NOT active on this desktop session — use caution around password managers or sensitive windows. Also detects dark/light surface_tone automatically and starts the Overmark background daemon if needed."
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = excluded_apps_enforced;
+        "Captures the active monitor as a JPEG screenshot (with a 0..1000 coordinate reference grid by default) while excluding Overmark's overlay. Automatic excluded_apps blocking is NOT yet active on this OS (currently enforced on Linux Hyprland/Sway only) — use caution around password managers or sensitive windows. Also detects dark/light surface_tone automatically and starts the Overmark background daemon if needed."
+    }
+}
+
 fn tool_definitions() -> Value {
     let point_schema = json!({
         "type": "object",
@@ -397,7 +414,7 @@ fn tool_definitions() -> Value {
     json!([
         {
             "name": "capture_screen",
-            "description": "Captures the active monitor as a JPEG screenshot (with a 0..1000 coordinate reference grid by default) while excluding Overmark's overlay and enforcing excluded_apps privacy rules. Also detects dark/light surface_tone automatically and starts the Overmark background daemon if needed.",
+            "description": capture_screen_description_for(crate::platform::is_excluded_apps_supported()),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -585,6 +602,7 @@ fn call_capture_screen(id: Value, args: &Value, backend: &dyn McpBackend) -> Val
                 "original_height": frame.original_height,
                 "surface_tone": frame.surface_tone,
                 "with_grid": frame.with_grid,
+                "excluded_apps_enforced": crate::platform::is_excluded_apps_supported(),
                 "coordinate_system": "Normalized 0..1000 grid where (0,0) is top-left and (1000,1000) is bottom-right. Use these coordinates directly in draw_annotations."
             });
             json_rpc_result(
@@ -1082,6 +1100,10 @@ mod tests {
         assert_eq!(meta["width"], 1024);
         assert_eq!(meta["surface_tone"], "light");
         assert_eq!(meta["with_grid"], true);
+        assert_eq!(
+            meta["excluded_apps_enforced"],
+            crate::platform::is_excluded_apps_supported()
+        );
 
         // Excluded app blocks capture with isError: true
         *backend.capture_error.borrow_mut() =
@@ -1270,5 +1292,46 @@ mod tests {
         assert_eq!(anns[2]["id"], "note-1");
         assert_eq!(anns[2]["dismiss_on_click"], false);
         assert!(anns[2]["group"].is_null());
+    }
+
+    #[test]
+    fn capture_screen_tool_description_discloses_excluded_apps_honestly() {
+        let backend = FakeBackend::new(false);
+        let list_resp = handle_json_rpc_line(
+            r#"{"jsonrpc":"2.0","id":60,"method":"tools/list"}"#,
+            &backend,
+        )
+        .expect("tools/list must reply");
+
+        let capture_tool = list_resp["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "capture_screen")
+            .expect("capture_screen must be listed");
+        let desc = capture_tool["description"]
+            .as_str()
+            .expect("capture_screen description string");
+
+        let enforced = crate::platform::is_excluded_apps_supported();
+        assert_eq!(desc, capture_screen_description_for(enforced));
+
+        #[cfg(target_os = "linux")]
+        {
+            let active_desc = capture_screen_description_for(true);
+            assert!(active_desc.contains("actively enforcing excluded_apps"));
+            assert!(active_desc.contains("Hyprland/Sway"));
+
+            let inactive_desc = capture_screen_description_for(false);
+            assert!(inactive_desc.contains("NOT active"));
+            assert!(inactive_desc.contains("password managers"));
+        }
+
+        #[cfg(not(target_os = "linux"))]
+        {
+            assert!(!enforced);
+            assert!(desc.contains("NOT yet active on this OS"));
+            assert!(desc.contains("password managers"));
+        }
     }
 }
