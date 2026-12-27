@@ -332,19 +332,21 @@ export function CalloutCard({
         </div>
 
         {/* Minimal ghost controls appear softly only on hover; zero border around text */}
-        <div
-          onPointerDown={(e) => e.stopPropagation()}
-          className="flex shrink-0 items-center gap-1 pt-1 opacity-0 transition-opacity group-hover:opacity-100"
-        >
+        <div className="flex shrink-0 items-center gap-1 pt-1 opacity-0 transition-opacity group-hover:opacity-100">
           <span
             title="Drag anywhere to move"
-            className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-950/65 text-slate-200/80"
+            aria-label="Drag note"
+            className="flex h-7 w-7 cursor-grab items-center justify-center rounded-full bg-slate-950/65 text-slate-200/80 active:cursor-grabbing"
           >
             <GripHorizontal className="h-3.5 w-3.5" />
           </span>
           <button
             type="button"
-            onClick={handleCopy}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              void handleCopy();
+            }}
             title="Copy Markdown / LaTeX"
             className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-slate-950/75 text-slate-200 transition hover:bg-white/20 hover:text-white"
           >
@@ -356,7 +358,11 @@ export function CalloutCard({
           </button>
           <button
             type="button"
-            onClick={() => onDismiss(annotation.id)}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onDismiss(annotation.id);
+            }}
             title="Dismiss note"
             className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-slate-950/75 text-slate-200 transition hover:bg-rose-500/35 hover:text-rose-200"
           >

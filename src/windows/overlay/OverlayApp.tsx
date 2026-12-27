@@ -561,7 +561,9 @@ export function OverlayApp() {
   }, [highlights, resolvedArrows, calloutPlacements, targetObstacles, viewport]);
 
   const handleDismiss = (id: string) => {
-    api.dismissAnnotation(id).catch(() => {});
+    api.dismissAnnotation(id).catch((err) => {
+      console.error("overmark: dismissAnnotation failed:", err);
+    });
   };
 
   const handleDismissClickTarget = useCallback((id: string) => {
