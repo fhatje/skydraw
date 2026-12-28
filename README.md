@@ -52,7 +52,7 @@ Clone https://github.com/fhatje/overmark, build Overmark from source for my OS, 
 <details>
 <summary>Manual build from source</summary>
 
-Requires [Node.js](https://nodejs.org/) 20+, [Rust](https://rustup.rs/) stable, and the [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/) (Debian/Ubuntu: `libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev`).
+Requires [Node.js](https://nodejs.org/) 20+, [Rust](https://rustup.rs/) stable, and the [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/) (Debian/Ubuntu: `pkg-config clang libclang-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libxcb1-dev libxrandr-dev libdbus-1-dev libpipewire-0.3-dev libspa-0.2-dev libwayland-dev libegl-dev libgbm-dev libdrm-dev`).
 
 ```bash
 git clone https://github.com/fhatje/overmark.git
