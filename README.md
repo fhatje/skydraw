@@ -2,21 +2,87 @@
 
 > Let AI show what it means, not just describe it. Overmark enables your AI to draw and write directly on your screen.
 
-Overmark is a lightweight, MIT-licensed **pure MCP desktop overlay** for **Linux, macOS, and Windows**, built with **Tauri v2** (Rust + React/TypeScript + Tailwind + KaTeX).
+![Overmark drawing over a 3D CAD planetary gearbox, a physics PDF, a code editor, and a settings page](docs/media/demo.gif)
 
-Your existing AI chat client (Claude Desktop, Cursor, Antigravity, Codex CLI, Zed, Cline, or any vision-capable MCP client) brings the model, login, and conversation. Overmark gives it eyes (`capture_screen`) and a transparent, click-through lightboard pen (`draw_annotations`) for curved hand-drawn arrows, highlights, numbered step badges, and handwritten `Caveat` KaTeX math right over any window.
+Asking an AI how to navigate dense CAD software, work through a physics paper, or find a buried setting usually gets you a wall of text ("click the third icon from the left…"). Overmark lets your AI point, circle, number steps, and write formulas directly over whatever app is open.
 
-## Highlights
+- **Never gets in your way.** Your clicks and scrolling pass straight through to the app underneath. Mark sequential steps (`1`, `2`, `3`) to vanish automatically as you click them.
+- **Readable on any background.** Dark ink over bright PDFs and web pages, glowing neon over dark IDEs and 3D tools, switched automatically from the screen behind it.
+- **Invisible to screenshots.** Overmark hides itself during screen capture so follow-up screenshots stay clean.
+- **No extra chat, login, or API key.** It connects over MCP (`overmark --mcp`) to the vision-capable AI client you already use (Claude, Codex, Cursor, Antigravity, Zed, Cline).
 
-- **Pure MCP architecture, zero lock-in**: No built-in chat box, no accounts, no API keys, and no embedded LLM client inside Overmark. Connect Overmark once via Stdio MCP (`overmark --mcp`) and use whichever vision model your MCP client already supports.
-- **Click-through transparent lightboard overlay**: Annotations float over PDFs, system settings, browsers, and IDEs without blocking your clicks or scrolling, while hoverable callout cards and arrow labels remain directly draggable.
-- **Rich visual primitives**: Thick curved marker arrows with outer-edge snapping and smooth draw-in animation, boxes/circles/underlines, viewport-safe numbered step badges, and handwritten **`Caveat` KaTeX math cards** with collision avoidance and adaptive dark/light ink palettes.
-- **Cross-platform local IPC**: Works across Linux, macOS, and Windows — `overmark --mcp` communicates with the local overlay daemon over an authenticated local endpoint and starts the background daemon automatically when needed.
-- **Privacy-first by design**: Zero telemetry, no network calls inside Overmark, overlay self-exclusion from screenshots, and fail-closed `excluded_apps` screenshot blocking (actively enforced on **Hyprland and Sway**; saved on all platforms).
+![Light surface paper ink compared with dark surface neon lightboard over a quantum mechanics PDF](docs/media/light-vs-dark.png)
 
-## MCP Setup (`overmark --mcp`)
+*Same physics lecture PDF in light and dark mode: Overmark detects the surface brightness and switches between paper ink and neon lightboard automatically.*
 
-Add Overmark to your MCP client configuration:
+---
+
+## Install
+
+Prebuilt binaries are published only for platforms tested on real hardware (**macOS Apple Silicon** and **Linux `x86_64`**). Everything else builds cleanly from source, or you can hand it straight to your AI agent.
+
+### macOS (Apple Silicon)
+
+1. Download `Overmark_<version>_aarch64.dmg` from [GitHub Releases](https://github.com/fhatje/overmark/releases) and drag `Overmark.app` into `/Applications`.
+2. Release builds are currently ad-hoc signed (not notarized with an Apple Developer ID), so remove the quarantine flag once:
+   ```bash
+   xattr -cr /Applications/Overmark.app
+   ```
+3. Point your MCP client to `/Applications/Overmark.app/Contents/MacOS/overmark` with `["--mcp"]`.
+4. On the first capture, allow Screen Recording in **System Settings -> Privacy & Security -> Screen & System Audio Recording** and restart Overmark.
+
+### Linux (`x86_64`, tested on Arch / Omarchy + Hyprland)
+
+1. Download `overmark-<version>-linux-x86_64.tar.gz` from [GitHub Releases](https://github.com/fhatje/overmark/releases) (built on Ubuntu 22.04 for broad glibc compatibility):
+   ```bash
+   tar -xzf overmark-*-linux-x86_64.tar.gz
+   mkdir -p ~/.local/bin
+   install -m 0755 overmark-*-linux-x86_64/overmark ~/.local/bin/overmark
+   ```
+2. Make sure runtime libraries are installed: `webkit2gtk-4.1` and `gtk3` (plus `gtk-layer-shell` and `grim` on Wayland for native overlay and silent capture).
+
+### Windows, Intel Mac, or any other OS: let your AI agent install it
+
+You already have a coding or MCP agent running. Paste this into Claude Code, Codex, Cursor, or Antigravity:
+
+```text
+Clone https://github.com/fhatje/overmark, build Overmark from source for my OS, and register `overmark --mcp` in your MCP configuration so you can draw directly on my screen.
+```
+
+<details>
+<summary>Manual build from source</summary>
+
+Requires [Node.js](https://nodejs.org/) 20+, [Rust](https://rustup.rs/) stable, and the [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/) (Debian/Ubuntu: `libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev`).
+
+```bash
+git clone https://github.com/fhatje/overmark.git
+cd overmark
+npm ci
+```
+
+- **Linux:**
+  ```bash
+  npm run build
+  cargo build --manifest-path src-tauri/Cargo.toml --release --features tauri/custom-protocol
+  install -m 0755 src-tauri/target/release/overmark ~/.local/bin/overmark
+  ```
+- **macOS (ad-hoc signed `.app` + `.dmg`):**
+  ```bash
+  APPLE_SIGNING_IDENTITY="-" npm run tauri build
+  ```
+- **Windows (or dev mode on any OS):**
+  ```bash
+  npm run tauri build
+  # or: npm run tauri dev
+  ```
+
+</details>
+
+---
+
+## Connect to Your AI (MCP)
+
+Add Overmark to your MCP client configuration (on macOS with the DMG, replace `"overmark"` with `"/Applications/Overmark.app/Contents/MacOS/overmark"`):
 
 ```json
 {
@@ -29,134 +95,45 @@ Add Overmark to your MCP client configuration:
 }
 ```
 
-> **Tip:** If `overmark` is not on your `PATH`, open **Overmark Settings -> MCP Setup** (or run `overmark --settings`) to copy the ready-to-paste JSON snippet with the exact resolved binary path.
+Run `overmark --settings` anytime to copy the exact resolved path snippet or test the built-in UI and Math demos.
 
-### Exposed MCP Tools (6)
+### MCP Tools
 
-| Tool | Purpose |
+| Tool | What it does |
 | --- | --- |
-| `capture_screen` | Captures the active monitor as JPEG (`image/jpeg`) with a normalized `0..1000` coordinate reference grid by default (`with_grid`, `max_width`), automatically detects dark/light `surface_tone`, excludes Overmark's own overlay, and reports `excluded_apps_enforced` (`excluded_apps` blocking is actively enforced on Linux Hyprland/Sway; not yet enforced on macOS/Windows). |
-| `draw_annotations` | Draws curved `arrow`, `highlight`, `step_badge`, and Markdown/KaTeX `callout` annotations directly onto the transparent click-through overlay using `0..1000` coordinates (`op`, `annotations`, `remove_ids`, `summary`, `surface_tone`). |
-| `get_overlay_state` | Returns the current overlay snapshot and runtime status without starting the daemon if it is not running. |
-| `clear_overlay` | Clears all active on-screen annotations (safe no-op if the daemon is not running). |
-| `dismiss_annotation` | Removes a single annotation by its `id`. |
-| `set_overlay_interactive` | Toggles full overlay interaction lock (`interactive: true/false`) vs. smart click-through. |
+| `capture_screen` | Captures the active monitor as JPEG with an optional invisible `0..1000` coordinate grid, detects light/dark tone, excludes Overmark's overlay, and reports whether `excluded_apps` is enforced. |
+| `draw_annotations` | Draws curved arrows, highlights, step badges, and Markdown/KaTeX notes (`0..1000` coords). Supports `dismiss_on_click` + shared `group` for step-by-step clicking and per-workspace scoping on Hyprland. |
+| `get_overlay_state` | Reads current overlay state without launching the daemon. |
+| `clear_overlay` | Clears all annotations across workspaces. |
+| `dismiss_annotation` | Removes one annotation by `id`. |
+| `set_overlay_interactive` | Locks or unlocks full overlay interaction for dragging or copying notes. |
 
-### Cross-Platform Local IPC
+---
 
-`overmark --mcp` speaks newline-delimited JSON-RPC 2.0 over `stdin`/`stdout` (never printing logs to `stdout`) and talks to the local Overmark overlay daemon over a strictly local, authenticated IPC channel:
+## Shortcuts & CLI
 
-- **Linux & macOS**: `0600` Unix domain socket inside a user-owned `0700` directory (`$XDG_RUNTIME_DIR/overmark.sock`, or a short user-private fallback on macOS), verified per connection via `SO_PEERCRED` (Linux) or `getpeereid` (macOS).
-- **Windows**: Ephemeral `127.0.0.1:0` loopback TCP listener authenticated by a per-process 32-byte random hex token written atomically to `%LOCALAPPDATA%\Overmark\ipc.json`.
+- `Cmd/Ctrl + Shift + X`: clear all annotations
+- `Cmd/Ctrl + Shift + I`: toggle overlay interaction lock (drag/copy/dismiss notes)
+- CLI control (great for Hyprland/Wayland keybinds): `overmark --clear`, `overmark --toggle-interact`, `overmark --settings`, `overmark --demo-ui`, `overmark --demo-math`, `overmark --status`, `overmark --quit`.
 
-## Quickstart
+---
 
-### Prerequisites
-- [Node.js](https://nodejs.org/) 20+
-- [Rust](https://rustup.rs/) stable toolchain
-- Platform prerequisites for [Tauri v2](https://v2.tauri.app/start/prerequisites/)
+## Privacy & Security
 
-### Build & Run (Linux, macOS, Windows)
-```bash
-npm ci
-npm run tauri dev
-# Production bundle:
-npm run tauri build
-```
+- **No network code, no accounts, no API keys.** Overmark does not include an HTTP client (`reqwest` is not even in the build), makes zero outbound network requests, sends zero telemetry, and stores no credentials. It communicates strictly over a local, authenticated IPC channel (`SO_PEERCRED`/`getpeereid` Unix socket on Linux/macOS; per-process random-token loopback TCP on Windows) with the MCP client you already run.
+- **Protected apps.** Password managers (`1Password`, `Bitwarden`, `KeePassXC`, configurable in Settings) block screenshots fail-closed on Hyprland and Sway. Settings are saved on all platforms; active enforcement on macOS, Windows, and X11 is planned.
+- **Visual only.** Overmark never clicks, types, or runs actions on your behalf.
 
-Launching `overmark` runs the transparent click-through overlay, system tray, and local IPC daemon silently in the background. Open the Settings window from the tray menu or with `overmark --settings` to copy your MCP client snippet or test the built-in UI Arrows and KaTeX Math demos.
+---
 
-### macOS Permissions & Code Signing
-- **Screen Recording**: The first `capture_screen` call triggers macOS Screen Recording permission (`System Settings -> Privacy & Security -> Screen & System Audio Recording`). Grant access to `Overmark.app` (or your terminal for `tauri dev`) and restart the app.
-- **Local Verification Signing**: Signing `Overmark.app` *after* `npm run tauri build` does **not** repair the `.app` embedded inside the already-built `.dmg`. For clean local verification (persistent TCC permissions and strict signature verification on both the `.app` and the mounted `.dmg`), use one of these workflows:
-  - **Recommended (ad-hoc sign before Tauri assembles the `.dmg`)**:
-    ```bash
-    APPLE_SIGNING_IDENTITY="-" npm run tauri build
-    codesign --verify --deep --strict src-tauri/target/release/bundle/macos/Overmark.app
-    ```
-    Then mount the generated `.dmg` and verify the mounted `Overmark.app` with `codesign --verify --deep --strict` as well.
-  - **Two-step (`.app` bundle -> sign -> verify -> package DMG from the signed `.app`)**:
-    ```bash
-    npm run tauri build -- --bundles app
-    codesign --force --deep --sign - src-tauri/target/release/bundle/macos/Overmark.app
-    codesign --verify --deep --strict src-tauri/target/release/bundle/macos/Overmark.app
-    ```
-    Package any local DMG from that signed `Overmark.app` rather than from an unsigned build.
-- **Public Releases**: Ad-hoc signing (`-`) is for local verification only; distributable macOS builds still require an Apple Developer ID certificate and notarization via `notarytool`.
+## Platform Status
 
-### Run Checks & Tests
-```bash
-npm ci --dry-run
-npm run typecheck
-npm run lint
-npm test
-npm run build
-cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
-cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-cargo test --manifest-path src-tauri/Cargo.toml
-```
+| Platform | Prebuilt | Tested |
+| --- | --- | --- |
+| **macOS (Apple Silicon)** | `Overmark_<ver>_aarch64.dmg` | Verified |
+| **Linux (`x86_64`, Hyprland / Wayland)** | `overmark-<ver>-linux-x86_64.tar.gz` | Verified (Arch / Omarchy) |
+| **Linux (Sway / X11 / ARM64), macOS (Intel), Windows** | Build from source | Community / untested |
 
-## Global Shortcuts & CLI
+## Contributing & License
 
-| Shortcut | Action |
-| --- | --- |
-| `Cmd/Ctrl + Shift + X` | Clear all on-screen annotations |
-| `Cmd/Ctrl + Shift + I` | Toggle full overlay interaction lock (drag/copy/dismiss notes) |
-
-### CLI Control Flags
-```bash
-overmark --mcp              # Run as Stdio MCP server (JSON-RPC 2.0)
-overmark --settings         # Open Settings window (starts daemon if needed)
-overmark --clear            # Clear all active annotations
-overmark --toggle-interact  # Toggle overlay interaction lock
-overmark --demo-ui          # Load UI arrow walkthrough demo
-overmark --demo-math        # Load KaTeX math derivation demo
-overmark --status           # Print runtime status as JSON
-overmark --quit             # Quit the running instance
-```
-
-## Privacy
-
-- **Zero accounts, zero API keys, zero telemetry**: Overmark does not include an LLM client, does not store credentials, and never phones home.
-- **Overlay self-exclusion**: Overmark excludes its own overlay from screenshots (`NSWindow.sharingType = .none` on macOS, `WDA_EXCLUDEFROMCAPTURE` on Windows, and frame-synchronized capture masking on Linux) so your AI never sees stale annotations in follow-up captures.
-- **Protected apps (`excluded_apps`)**: Configure sensitive apps (default: `1Password`, `Bitwarden`, `KeePassXC`) in **Settings -> Capture & Privacy**. Actively enforced fail-closed on **Hyprland and Sway**; saved on all platforms.
-- **Visual-only guidance**: Overmark never clicks, types, or executes UI actions on your behalf.
-
-## Architecture
-
-```text
-src/                 # Frontend (2 Tauri windows: overlay, settings)
-  schema/            # Shared Annotation Protocol (Zod + TS)
-  components/        # Arrow, Highlight, StepBadge, KaTeX CalloutCard
-  lib/               # Normalized 0..1000 coordinate mapping, sketch paths & layout
-src-tauri/           # Rust Core (Tauri v2)
-  src/annotations/   # Serde protocol types, state store, patch & demo scenes
-  src/capture/       # Cross-platform screen capture, grid overlay & surface-tone detection
-  src/platform/      # OS overlay click-through, self-exclusion, local IPC & Stdio MCP server
-  src/config/        # Non-secret user preferences (config.json)
-  src/commands/      # Tauri IPC commands
-```
-
-### Platform Notes
-- **macOS**: Native transparent click-through overlay covering the full display (including menu bar / notch area for 1:1 coordinate alignment), 40ms hover hit-tester for instant dragging, `NSWindow.sharingType = .none` capture self-exclusion, and `getpeereid`-verified Unix socket IPC.
-- **Windows**: Native click-through overlay, 40ms hover hit-tester, `WDA_EXCLUDEFROMCAPTURE` self-exclusion, and token-authenticated loopback TCP IPC (`%LOCALAPPDATA%\Overmark\ipc.json`).
-- **Linux**:
-  - **Wayland (Hyprland, Sway, River, niri, wlroots / Omarchy)**: Native `zwlr_layer_shell_v1` overlay via runtime-loaded `gtk-layer-shell`, exact per-widget click-through via `cairo::Region` (`wl_surface.set_input_region`, zero cursor polling), fast silent capture via `grim` (with automatic `xcap`/PipeWire fallback) + frame-synchronized capture masking, and compositor hotkey support via the `SO_PEERCRED`-verified Unix socket:
-    ```bash
-    overmark --clear
-    overmark --toggle-interact
-    overmark --settings
-    ```
-  - **X11**: Full click-through overlay via `cairo::Region`/XShape, `xcap` capture with self-exclusion, and native global shortcuts.
-
-## Roadmap
-
-- Interactive multi-step guiding via an MCP `wait_for_screen_change` tool
-- Active `excluded_apps` window-list enforcement on macOS, Windows, and X11
-- Customizable marker styles and font scale controls
-
-## Contributing & Security
-
-- Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md).
-- For security or privacy issues, please read [SECURITY.md](SECURITY.md).
-- Licensed under the [MIT License](LICENSE).
+Contributions and bug reports are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md). Licensed under the [MIT License](LICENSE).

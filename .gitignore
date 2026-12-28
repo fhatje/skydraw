@@ -10,6 +10,7 @@ src-tauri/gen/schemas/
 
 # OS & editor files
 .DS_Store
+._*
 Thumbs.db
 *.swp
 .vscode/*
@@ -24,6 +25,6 @@ models/
 *.ggml
 *.bin
 
-# Internal local agent notes & local QA screenshots (never publish)
+# Internal local agent notes & local QA reports/screenshots (never publish)
 .agent_notes/
-qa-feedback/**/screenshots/
+qa-feedback/
