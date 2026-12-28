@@ -118,7 +118,7 @@ jobs:
 
   build-linux-x86_64:
     name: Build Linux (x86_64)
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - name: Install Linux Tauri build dependencies
         run: |
@@ -257,7 +257,7 @@ jobs:
           This release ships prebuilt binaries for the two platforms we actively test:
 
           - **macOS (Apple Silicon)**: \`Overmark_${VERSION}_aarch64.dmg\`
-          - **Linux (\`x86_64\`)**: \`overmark-${VERSION}-linux-x86_64.tar.gz\` (built on Ubuntu 22.04, tested on Omarchy / Arch + Hyprland)
+          - **Linux (\`x86_64\`)**: \`overmark-${VERSION}-linux-x86_64.tar.gz\` (built on Ubuntu 24.04, tested on Omarchy / Arch + Hyprland)
           - **Checksums**: \`SHA256SUMS.txt\`
 
           ### macOS Install Notes (Ad-Hoc Signed)

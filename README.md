@@ -2,7 +2,7 @@
 
 > Let AI show what it means, not just describe it. Overmark enables your AI to draw and write directly on your screen.
 
-![Overmark drawing over a 3D CAD planetary gearbox, a physics PDF, a code editor, and a settings page](docs/media/demo.gif)
+![Overmark drawing over a 3D CAD planetary gearbox, a physics PDF, VS Code, and LibreOffice Calc](docs/media/demo.gif)
 
 Asking an AI how to navigate dense CAD software, work through a physics paper, or find a buried setting usually gets you a wall of text ("click the third icon from the left…"). Overmark lets your AI point, circle, number steps, and write formulas directly over whatever app is open.
 
@@ -33,7 +33,7 @@ Prebuilt binaries are published only for platforms tested on real hardware (**ma
 
 ### Linux (`x86_64`, tested on Arch / Omarchy + Hyprland)
 
-1. Download `overmark-<version>-linux-x86_64.tar.gz` from [GitHub Releases](https://github.com/fhatje/overmark/releases) (built on Ubuntu 22.04 for broad glibc compatibility):
+1. Download `overmark-<version>-linux-x86_64.tar.gz` from [GitHub Releases](https://github.com/fhatje/overmark/releases) (built on Ubuntu 24.04):
    ```bash
    tar -xzf overmark-*-linux-x86_64.tar.gz
    mkdir -p ~/.local/bin
