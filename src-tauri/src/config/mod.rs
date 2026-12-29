@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
 /// User preferences persisted to `config.json`.
-/// Unknown legacy fields from older Overmark versions are silently ignored on load.
+/// Unknown legacy fields from older Skydraw versions are silently ignored on load.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {

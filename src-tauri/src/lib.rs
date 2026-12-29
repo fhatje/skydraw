@@ -41,7 +41,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
         None::<&str>,
     )?;
     let settings_item = MenuItem::with_id(app, "open-settings", "Settings...", true, None::<&str>)?;
-    let quit_item = MenuItem::with_id(app, "quit", "Quit Overmark", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", "Quit Skydraw", true, None::<&str>)?;
 
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
@@ -62,9 +62,9 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
 
     let icon = Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
 
-    TrayIconBuilder::with_id("overmark-tray")
+    TrayIconBuilder::with_id("skydraw-tray")
         .icon(icon)
-        .tooltip("Overmark")
+        .tooltip("Skydraw")
         .menu(&menu)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "clear-overlay" => {
@@ -103,7 +103,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
 
 fn setup_shortcuts(app: &tauri::App) {
     // Global X11 key grabs do not apply to native Wayland compositors; Linux Wayland users
-    // bind compositor shortcuts directly to `overmark --clear` and `overmark --toggle-interact`.
+    // bind compositor shortcuts directly to `skydraw --clear` and `skydraw --toggle-interact`.
     if platform::is_wayland_session() {
         return;
     }
@@ -150,7 +150,7 @@ fn setup_shortcuts(app: &tauri::App) {
                 }
             })
         {
-            eprintln!("overmark: failed to register global shortcut '{accel}' ({action}): {err}");
+            eprintln!("skydraw: failed to register global shortcut '{accel}' ({action}): {err}");
         }
     }
 }
@@ -229,14 +229,14 @@ fn spawn_unix_signal_handler(app: tauri::AppHandle) {
         let mut sigterm = match signal(SignalKind::terminate()) {
             Ok(s) => Some(s),
             Err(err) => {
-                eprintln!("overmark: failed to register SIGTERM handler: {err}");
+                eprintln!("skydraw: failed to register SIGTERM handler: {err}");
                 None
             }
         };
         let mut sigint = match signal(SignalKind::interrupt()) {
             Ok(s) => Some(s),
             Err(err) => {
-                eprintln!("overmark: failed to register SIGINT handler: {err}");
+                eprintln!("skydraw: failed to register SIGINT handler: {err}");
                 None
             }
         };
@@ -356,7 +356,7 @@ pub fn run_with_options(open_settings: bool) {
             quit_app,
         ])
         .build(tauri::generate_context!())
-        .expect("error while building Overmark")
+        .expect("error while building Skydraw")
         .run(|_app, event| {
             if matches!(event, RunEvent::Exit) {
                 platform::cleanup_click_to_dismiss_monitor();

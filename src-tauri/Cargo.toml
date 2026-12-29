@@ -1,14 +1,14 @@
 [package]
-name = "overmark"
+name = "skydraw"
 version = "0.1.0"
 description = "Lightweight desktop companion that draws arrows, highlights, and math derivations over your screen."
-authors = ["Overmark Contributors"]
+authors = ["Skydraw Contributors"]
 license = "MIT"
 edition = "2021"
 rust-version = "1.78"
 
 [lib]
-name = "overmark_lib"
+name = "skydraw_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

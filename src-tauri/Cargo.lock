@@ -2137,9 +2137,9 @@ dependencies = [
 
 [[package]]
 name = "link-section"
-version = "0.19.4"
+version = "0.19.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4d9aae57673c1a235149777a74d152f3210ebd3e3b13346d2cdb6809e566bd3c"
+checksum = "91d3c7928816ab9ebef4682f0ade7e64c74f0ecd50428cef4eeaa5aa62155307"
 
 [[package]]
 name = "linux-raw-sys"
@@ -2744,30 +2744,6 @@ checksum = "9aa2b01e1d916879f73a53d01d1d6cee68adbb31d6d9177a8cfce093cced1d50"
 dependencies = [
  "futures-core",
  "pin-project-lite",
-]
-
-[[package]]
-name = "overmark"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "cairo-rs",
- "gdk",
- "glib",
- "gtk",
- "image",
- "libc",
- "objc2",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-global-shortcut",
- "thiserror 2.0.21",
- "tokio",
- "uuid",
- "windows-sys 0.59.0",
- "xcap",
 ]
 
 [[package]]
@@ -3487,6 +3463,30 @@ name = "siphasher"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "54b968a05db2b6e4775083dace666558c5ebb5fce602385006c48dfe8d68454e"
+
+[[package]]
+name = "skydraw"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "cairo-rs",
+ "gdk",
+ "glib",
+ "gtk",
+ "image",
+ "libc",
+ "objc2",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-global-shortcut",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "windows-sys 0.59.0",
+ "xcap",
+]
 
 [[package]]
 name = "slab"

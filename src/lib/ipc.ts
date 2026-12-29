@@ -15,9 +15,9 @@ export interface HitRect {
   h: number;
 }
 
-export const EVENT_OVERLAY_UPDATE = "overmark:overlay-update";
-export const EVENT_STATUS_UPDATE = "overmark:status-update";
-export const EVENT_OVERLAY_CAPTURE_MASK = "overmark:overlay-capture-mask";
+export const EVENT_OVERLAY_UPDATE = "skydraw:overlay-update";
+export const EVENT_STATUS_UPDATE = "skydraw:status-update";
+export const EVENT_OVERLAY_CAPTURE_MASK = "skydraw:overlay-capture-mask";
 
 export const api = {
   getOverlaySnapshot: () => invoke<OverlaySnapshot>("get_overlay_snapshot"),

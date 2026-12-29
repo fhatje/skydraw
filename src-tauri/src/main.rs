@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use overmark_lib::platform::ipc_control::{
+use skydraw_lib::platform::ipc_control::{
     handle_cli_or_single_instance, is_click_notify_flag, notify_click_fire_and_forget, CliAction,
 };
 
@@ -13,7 +13,7 @@ fn main() {
     match handle_cli_or_single_instance() {
         CliAction::Exit(code) => std::process::exit(code),
         CliAction::StartDaemon { open_settings } => {
-            overmark_lib::run_with_options(open_settings);
+            skydraw_lib::run_with_options(open_settings);
         }
     }
 }

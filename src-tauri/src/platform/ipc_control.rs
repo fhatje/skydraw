@@ -1,11 +1,11 @@
 //! Cross-platform local control IPC and CLI dispatcher for Linux, macOS, and Windows,
-//! plus the Stdio MCP server bridge (`overmark --mcp`).
+//! plus the Stdio MCP server bridge (`skydraw --mcp`).
 //!
 //! Transport:
 //! - Unix (Linux & macOS): `0600` Unix domain socket in a user-owned `0700` directory,
 //!   verified via `SO_PEERCRED` (Linux) or `getpeereid` (macOS).
 //! - Windows: Ephemeral `127.0.0.1:0` loopback TCP listener authenticated by a per-process
-//!   32-byte random hex token written atomically to `%LOCALAPPDATA%\Overmark\ipc.json`.
+//!   32-byte random hex token written atomically to `%LOCALAPPDATA%\Skydraw\ipc.json`.
 
 use std::io::{BufRead, BufReader, Read as _, Write};
 use std::path::PathBuf;
@@ -161,20 +161,20 @@ fn select_macos_socket_path(
     tmpdir_is_safe: bool,
 ) -> PathBuf {
     if let Some(runtime_dir) = xdg_runtime_dir.map(str::trim).filter(|s| !s.is_empty()) {
-        let candidate = PathBuf::from(runtime_dir.trim_end_matches('/')).join("overmark.sock");
+        let candidate = PathBuf::from(runtime_dir.trim_end_matches('/')).join("skydraw.sock");
         if candidate.as_os_str().len() < MAX_MACOS_SOCK_PATH_BYTES {
             return candidate;
         }
     }
     if tmpdir_is_safe {
         if let Some(dir) = tmpdir.map(str::trim).filter(|s| !s.is_empty()) {
-            let candidate = PathBuf::from(dir.trim_end_matches('/')).join("overmark.sock");
+            let candidate = PathBuf::from(dir.trim_end_matches('/')).join("skydraw.sock");
             if candidate.as_os_str().len() < MAX_MACOS_SOCK_PATH_BYTES {
                 return candidate;
             }
         }
     }
-    PathBuf::from(format!("/tmp/overmark-{uid}")).join("overmark.sock")
+    PathBuf::from(format!("/tmp/skydraw-{uid}")).join("skydraw.sock")
 }
 
 #[cfg(all(unix, not(target_os = "linux")))]
@@ -197,10 +197,10 @@ pub fn socket_path() -> PathBuf {
         if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
             let trimmed = runtime_dir.trim();
             if !trimmed.is_empty() {
-                return PathBuf::from(trimmed).join("overmark.sock");
+                return PathBuf::from(trimmed).join("skydraw.sock");
             }
         }
-        PathBuf::from(format!("/tmp/overmark-{uid}")).join("overmark.sock")
+        PathBuf::from(format!("/tmp/skydraw-{uid}")).join("skydraw.sock")
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -223,10 +223,10 @@ pub fn windows_ipc_file_path() -> PathBuf {
     if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
         let trimmed = local_app_data.trim();
         if !trimmed.is_empty() {
-            return PathBuf::from(trimmed).join("Overmark").join("ipc.json");
+            return PathBuf::from(trimmed).join("Skydraw").join("ipc.json");
         }
     }
-    std::env::temp_dir().join("overmark-ipc.json")
+    std::env::temp_dir().join("skydraw-ipc.json")
 }
 
 pub fn ipc_endpoint_display() -> String {
@@ -241,7 +241,7 @@ pub fn ipc_endpoint_display() -> String {
 }
 
 /// Ensures the Unix socket's parent directory exists, is NOT a symlink, is owned by the current
-/// effective UID, and (for the `/tmp/overmark-{uid}` fallback) has strict `0700` permissions.
+/// effective UID, and (for the `/tmp/skydraw-{uid}` fallback) has strict `0700` permissions.
 #[cfg(unix)]
 fn ensure_secure_socket_parent(path: &Path, create_if_missing: bool) -> std::io::Result<()> {
     let Some(parent) = path.parent() else {
@@ -252,7 +252,7 @@ fn ensure_secure_socket_parent(path: &Path, create_if_missing: bool) -> std::io:
     };
 
     let my_uid = unsafe { libc::geteuid() };
-    let is_tmp_fallback = parent == Path::new(&format!("/tmp/overmark-{my_uid}"));
+    let is_tmp_fallback = parent == Path::new(&format!("/tmp/skydraw-{my_uid}"));
 
     if create_if_missing && is_tmp_fallback && std::fs::symlink_metadata(parent).is_err() {
         let mut builder = std::fs::DirBuilder::new();
@@ -476,16 +476,16 @@ pub fn is_daemon_running() -> bool {
     send_command_with_timeout("status", Duration::from_secs(2)).is_ok()
 }
 
-/// Ensures an Overmark GUI/overlay daemon is reachable on the local control IPC endpoint.
-/// If not already running, spawns `overmark --no-bar` detached with stdin/stdout/stderr redirected
+/// Ensures an Skydraw GUI/overlay daemon is reachable on the local control IPC endpoint.
+/// If not already running, spawns `skydraw --no-bar` detached with stdin/stdout/stderr redirected
 /// to null so zero stray bytes ever leak onto an MCP server's stdio streams.
 pub fn ensure_daemon_running() -> Result<(), String> {
     if is_daemon_running() {
         return Ok(());
     }
 
-    let exe = std::env::current_exe()
-        .map_err(|e| format!("failed to locate overmark executable: {e}"))?;
+    let exe =
+        std::env::current_exe().map_err(|e| format!("failed to locate skydraw executable: {e}"))?;
 
     let mut cmd = Command::new(&exe);
     cmd.arg("--no-bar")
@@ -498,7 +498,7 @@ pub fn ensure_daemon_running() -> Result<(), String> {
 
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("failed to spawn overmark daemon: {e}"))?;
+        .map_err(|e| format!("failed to spawn skydraw daemon: {e}"))?;
 
     for _ in 0..DAEMON_START_MAX_POLLS {
         std::thread::sleep(DAEMON_START_POLL_INTERVAL);
@@ -509,14 +509,12 @@ pub fn ensure_daemon_running() -> Result<(), String> {
             if is_daemon_running() {
                 return Ok(());
             }
-            return Err(format!(
-                "overmark daemon exited prematurely ({exit_status})"
-            ));
+            return Err(format!("skydraw daemon exited prematurely ({exit_status})"));
         }
     }
 
     Err(format!(
-        "timed out waiting for Overmark control IPC at {}",
+        "timed out waiting for Skydraw control IPC at {}",
         ipc_endpoint_display()
     ))
 }
@@ -607,7 +605,7 @@ pub fn is_click_notify_flag(arg: &str) -> bool {
 }
 
 /// Ultra-fast fire-and-forget click notification over the local IPC socket.
-/// Silently succeeds even when Overmark is not running.
+/// Silently succeeds even when Skydraw is not running.
 pub fn notify_click_fire_and_forget() {
     #[cfg(unix)]
     {
@@ -674,19 +672,19 @@ fn parse_cli_action(arg: &str) -> Option<&'static str> {
 
 fn print_help() {
     println!(
-        "Overmark — transparent desktop annotation overlay & MCP server\n\
+        "Skydraw — transparent desktop annotation overlay & MCP server\n\
          \n\
          USAGE:\n\
-           overmark [OPTIONS | COMMAND]\n\
+           skydraw [OPTIONS | COMMAND]\n\
          \n\
          STARTUP OPTIONS:\n\
            --mcp               Run as a Stdio MCP server (JSON-RPC 2.0 over stdin/stdout)\n\
            --settings          Open the Settings window (starts daemon if not running)\n\
            --no-bar            Start background overlay, tray & IPC silently (accepted alias)\n\
-           -V, --version       Print Overmark version\n\
+           -V, --version       Print Skydraw version\n\
            -h, --help          Show this help message\n\
          \n\
-         COMMANDS (sent to a running Overmark instance via {}):\n\
+         COMMANDS (sent to a running Skydraw instance via {}):\n\
            --clear             Clear all active on-screen annotations\n\
            --click             Notify running instance of a pass-through click (alias: --notify-click)\n\
            --toggle-interact   Toggle full overlay interaction lock\n\
@@ -696,8 +694,8 @@ fn print_help() {
            --quit              Quit the running instance\n\
          \n\
          HYPRLAND / WAYLAND KEYBINDING EXAMPLE:\n\
-           bind = CTRL SHIFT, X, exec, overmark --clear\n\
-           bind = CTRL SHIFT, I, exec, overmark --toggle-interact",
+           bind = CTRL SHIFT, X, exec, skydraw --clear\n\
+           bind = CTRL SHIFT, I, exec, skydraw --toggle-interact",
         ipc_endpoint_display()
     );
 }
@@ -717,7 +715,7 @@ pub fn handle_cli_or_single_instance() -> CliAction {
     }
 
     if args.iter().any(|a| a == "-V" || a == "--version") {
-        println!("overmark {}", env!("CARGO_PKG_VERSION"));
+        println!("skydraw {}", env!("CARGO_PKG_VERSION"));
         return CliAction::Exit(0);
     }
 
@@ -744,7 +742,7 @@ pub fn handle_cli_or_single_instance() -> CliAction {
             }
             Err(err) => {
                 eprintln!(
-                    "Overmark is not running (could not reach {}): {err}",
+                    "Skydraw is not running (could not reach {}): {err}",
                     ipc_endpoint_display()
                 );
                 return CliAction::Exit(1);
@@ -761,8 +759,8 @@ pub fn handle_cli_or_single_instance() -> CliAction {
         };
     }
 
-    // Single-instance behavior: if another Overmark instance is already running and the user
-    // launches `overmark` with no flags (or macOS LaunchServices `-psn_*`), focus Settings and exit.
+    // Single-instance behavior: if another Skydraw instance is already running and the user
+    // launches `skydraw` with no flags (or macOS LaunchServices `-psn_*`), focus Settings and exit.
     let no_user_flags = args.is_empty() || args.iter().all(|a| a.starts_with("-psn_"));
     if no_user_flags && send_command("settings").is_ok() {
         return CliAction::Exit(0);
@@ -782,7 +780,7 @@ pub fn spawn_ipc_server(app: AppHandle) {
         let path = socket_path();
         if let Err(err) = ensure_secure_socket_parent(&path, true) {
             eprintln!(
-                "overmark: insecure socket directory for {}: {err}",
+                "skydraw: insecure socket directory for {}: {err}",
                 path.display()
             );
             return;
@@ -790,7 +788,7 @@ pub fn spawn_ipc_server(app: AppHandle) {
         if let Ok(meta) = std::fs::symlink_metadata(&path) {
             if meta.file_type().is_symlink() {
                 eprintln!(
-                    "overmark: refusing symlink at socket path {}",
+                    "skydraw: refusing symlink at socket path {}",
                     path.display()
                 );
                 return;
@@ -802,7 +800,7 @@ pub fn spawn_ipc_server(app: AppHandle) {
             Ok(l) => l,
             Err(err) => {
                 eprintln!(
-                    "overmark: failed to bind control socket {}: {err}",
+                    "skydraw: failed to bind control socket {}: {err}",
                     path.display()
                 );
                 return;
@@ -877,7 +875,7 @@ pub fn spawn_ipc_server(app: AppHandle) {
         let listener = match TcpListener::bind("127.0.0.1:0").await {
             Ok(l) => l,
             Err(err) => {
-                eprintln!("overmark: failed to bind Windows IPC loopback listener: {err}");
+                eprintln!("skydraw: failed to bind Windows IPC loopback listener: {err}");
                 return;
             }
         };
@@ -885,7 +883,7 @@ pub fn spawn_ipc_server(app: AppHandle) {
         let port = match listener.local_addr() {
             Ok(addr) => addr.port(),
             Err(err) => {
-                eprintln!("overmark: failed to query Windows IPC local port: {err}");
+                eprintln!("skydraw: failed to query Windows IPC local port: {err}");
                 return;
             }
         };
@@ -897,7 +895,7 @@ pub fn spawn_ipc_server(app: AppHandle) {
             pid: std::process::id(),
         };
         if let Err(err) = write_windows_ipc_info_atomic(&info) {
-            eprintln!("overmark: failed to write Windows IPC info file: {err}");
+            eprintln!("skydraw: failed to write Windows IPC info file: {err}");
             return;
         }
 
@@ -1365,26 +1363,26 @@ mod tests {
                 501,
                 true
             ),
-            PathBuf::from("/run/user/501/overmark.sock")
+            PathBuf::from("/run/user/501/skydraw.sock")
         );
 
         // Uses safe short TMPDIR when XDG_RUNTIME_DIR is absent
         assert_eq!(
             select_macos_socket_path(None, Some("/var/folders/aa/bb/T/"), 501, true),
-            PathBuf::from("/var/folders/aa/bb/T/overmark.sock")
+            PathBuf::from("/var/folders/aa/bb/T/skydraw.sock")
         );
 
-        // Rejects overlong TMPDIR (>= 96 bytes) and falls back to /tmp/overmark-{uid}
+        // Rejects overlong TMPDIR (>= 96 bytes) and falls back to /tmp/skydraw-{uid}
         let huge_dir = format!("/var/folders/{}/T/", "a".repeat(90));
         assert_eq!(
             select_macos_socket_path(None, Some(&huge_dir), 501, true),
-            PathBuf::from("/tmp/overmark-501/overmark.sock")
+            PathBuf::from("/tmp/skydraw-501/skydraw.sock")
         );
 
-        // Rejects unsafe TMPDIR and falls back to /tmp/overmark-{uid}
+        // Rejects unsafe TMPDIR and falls back to /tmp/skydraw-{uid}
         assert_eq!(
             select_macos_socket_path(None, Some("/var/folders/aa/bb/T/"), 501, false),
-            PathBuf::from("/tmp/overmark-501/overmark.sock")
+            PathBuf::from("/tmp/skydraw-501/skydraw.sock")
         );
     }
 

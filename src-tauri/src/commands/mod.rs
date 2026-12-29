@@ -10,9 +10,9 @@ use crate::config::{save_config, AppConfig};
 pub use crate::platform::HitRect;
 use crate::platform::{self, PlatformCapabilities};
 
-pub const EVENT_OVERLAY_UPDATE: &str = "overmark:overlay-update";
-pub const EVENT_STATUS_UPDATE: &str = "overmark:status-update";
-pub const EVENT_OVERLAY_CAPTURE_MASK: &str = "overmark:overlay-capture-mask";
+pub const EVENT_OVERLAY_UPDATE: &str = "skydraw:overlay-update";
+pub const EVENT_STATUS_UPDATE: &str = "skydraw:status-update";
+pub const EVENT_OVERLAY_CAPTURE_MASK: &str = "skydraw:overlay-capture-mask";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AppRuntimeState {
@@ -38,7 +38,7 @@ fn resolve_executable_path() -> String {
     std::env::current_exe()
         .ok()
         .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "overmark".into())
+        .unwrap_or_else(|| "skydraw".into())
 }
 
 impl ManagedState {

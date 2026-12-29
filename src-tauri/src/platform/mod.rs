@@ -175,7 +175,7 @@ mod linux_state {
                             .ok()
                             .map(|p| p.to_string_lossy().into_owned())
                     })
-                    .unwrap_or_else(|| "overmark".to_string());
+                    .unwrap_or_else(|| "skydraw".to_string());
 
                 if state.left_backend.is_none() || state.right_backend.is_none() {
                     if let Ok(out) = Command::new("hyprctl").args(["binds", "-j"]).output() {
@@ -188,7 +188,7 @@ mod linux_state {
                                             state.left_backend =
                                                 bind_hyprland_button(&mut state, "mouse:272", &exe);
                                         }
-                                        Ok(super::HyprBindOccupancy::OwnedByOvermark) => {
+                                        Ok(super::HyprBindOccupancy::OwnedBySkydraw) => {
                                             let backend = *state
                                                 .preferred_backend
                                                 .get_or_insert_with(detect_hyprland_bind_backend);
@@ -204,7 +204,7 @@ mod linux_state {
                                             state.right_backend =
                                                 bind_hyprland_button(&mut state, "mouse:273", &exe);
                                         }
-                                        Ok(super::HyprBindOccupancy::OwnedByOvermark) => {
+                                        Ok(super::HyprBindOccupancy::OwnedBySkydraw) => {
                                             let backend = *state
                                                 .preferred_backend
                                                 .get_or_insert_with(detect_hyprland_bind_backend);
@@ -282,11 +282,11 @@ mod linux_state {
 
         let left_owned = matches!(
             super::hyprland_button_occupancy(binds_json, "mouse:272"),
-            Ok(super::HyprBindOccupancy::OwnedByOvermark)
+            Ok(super::HyprBindOccupancy::OwnedBySkydraw)
         );
         let right_owned = matches!(
             super::hyprland_button_occupancy(binds_json, "mouse:273"),
-            Ok(super::HyprBindOccupancy::OwnedByOvermark)
+            Ok(super::HyprBindOccupancy::OwnedBySkydraw)
         );
         if !left_owned && !right_owned {
             return;
@@ -1077,7 +1077,7 @@ pub(crate) fn hyprland_status_uses_lua(status_output: &str) -> bool {
 }
 
 #[cfg(any(target_os = "linux", test))]
-const OVERMARK_CLICK_BIND_DESC: &str = "overmark-click-dismiss";
+const SKYDRAW_CLICK_BIND_DESC: &str = "skydraw-click-dismiss";
 
 #[cfg(any(target_os = "linux", test))]
 pub(crate) fn hyprland_classic_bind_spec(button: &str, exe: &str) -> String {
@@ -1097,7 +1097,7 @@ pub(crate) fn hyprland_lua_bind_script(button: &str, exe: &str) -> String {
         "hl.bind({}, hl.dsp.exec_raw({}), {{ non_consuming = true, description = {} }})",
         lua_double_quote(button),
         lua_double_quote(&cmd),
-        lua_double_quote(OVERMARK_CLICK_BIND_DESC),
+        lua_double_quote(SKYDRAW_CLICK_BIND_DESC),
     )
 }
 
@@ -1202,28 +1202,28 @@ pub(crate) fn hyprland_cursor_to_normalized(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HyprBindOccupancy {
     Free,
-    OwnedByOvermark,
+    OwnedBySkydraw,
     OccupiedByOther,
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn is_overmark_click_bind(bind: &serde_json::Value) -> bool {
+fn is_skydraw_click_bind(bind: &serde_json::Value) -> bool {
     let desc = bind
         .get("description")
         .and_then(|v| v.as_str())
         .map(str::trim)
         .unwrap_or("");
-    if desc == OVERMARK_CLICK_BIND_DESC {
+    if desc == SKYDRAW_CLICK_BIND_DESC {
         return true;
     }
     let arg = bind.get("arg").and_then(|v| v.as_str()).unwrap_or("");
     let arg_lower = arg.to_ascii_lowercase();
-    arg_lower.contains("--click") && arg_lower.contains("overmark")
+    arg_lower.contains("--click") && arg_lower.contains("skydraw")
 }
 
 /// Classifies `hyprctl binds -j` JSON for unmodified (`modmask == 0`, default submap) binds on
 /// `button` (e.g. `"mouse:272"` or `"mouse:273"`). Modified binds like Super+Click (`modmask == 64`)
-/// are ignored so Overmark never conflicts with user shortcuts.
+/// are ignored so Skydraw never conflicts with user shortcuts.
 #[cfg(any(target_os = "linux", test))]
 pub(crate) fn hyprland_button_occupancy(
     binds_json: &str,
@@ -1235,22 +1235,22 @@ pub(crate) fn hyprland_button_occupancy(
         .as_array()
         .ok_or_else(|| "hyprctl binds JSON is not an array".to_string())?;
 
-    let mut found_overmark = false;
+    let mut found_skydraw = false;
     for b in binds {
         let modmask = b.get("modmask").and_then(|v| v.as_i64()).unwrap_or(-1);
         let submap = b.get("submap").and_then(|v| v.as_str()).unwrap_or("");
         let key = b.get("key").and_then(|v| v.as_str()).unwrap_or("");
         if modmask == 0 && submap.is_empty() && key.eq_ignore_ascii_case(button) {
-            if is_overmark_click_bind(b) {
-                found_overmark = true;
+            if is_skydraw_click_bind(b) {
+                found_skydraw = true;
             } else {
                 return Ok(HyprBindOccupancy::OccupiedByOther);
             }
         }
     }
 
-    if found_overmark {
-        Ok(HyprBindOccupancy::OwnedByOvermark)
+    if found_skydraw {
+        Ok(HyprBindOccupancy::OwnedBySkydraw)
     } else {
         Ok(HyprBindOccupancy::Free)
     }
@@ -1508,7 +1508,7 @@ pub fn resync_click_to_dismiss_monitor(app: &tauri::AppHandle, has_dismissable: 
     sync_click_to_dismiss_monitor(app, has_dismissable);
 }
 
-/// Cleans up any stale Overmark-owned Hyprland `modmask == 0` mouse binds left behind by a prior
+/// Cleans up any stale Skydraw-owned Hyprland `modmask == 0` mouse binds left behind by a prior
 /// SIGKILL or crash before registering new binds on startup.
 pub fn cleanup_stale_hyprland_click_binds() {
     #[cfg(target_os = "linux")]
@@ -1835,7 +1835,7 @@ pub fn capabilities() -> PlatformCapabilities {
                 excluded_apps_supported,
                 global_click_dismiss_supported,
                 notes: Some(
-                    "Native wlr-layer-shell overlay active. Bind compositor hotkeys to `overmark --clear` or `overmark --toggle-interact`.",
+                    "Native wlr-layer-shell overlay active. Bind compositor hotkeys to `skydraw --clear` or `skydraw --toggle-interact`.",
                 ),
             }
         } else if is_wayland {
@@ -1908,7 +1908,7 @@ pub fn configure_overlay_window(window: &WebviewWindow, exclude_from_capture: bo
                         window.label(),
                         linux_state::focused_wayland_monitor(),
                     );
-                    layer_shell::set_namespace(&gtk_win, "overmark-overlay");
+                    layer_shell::set_namespace(&gtk_win, "skydraw-overlay");
                     layer_shell::set_layer(&gtk_win, layer_shell::Layer::Overlay);
                     layer_shell::set_monitor(&gtk_win, mon.as_ref());
                     layer_shell::set_anchor(&gtk_win, layer_shell::Edge::Top, true);
@@ -2410,7 +2410,7 @@ mod tests {
     }
 
     #[test]
-    fn classifies_hyprland_binds_occupancy_for_free_overmark_and_user_binds() {
+    fn classifies_hyprland_binds_occupancy_for_free_skydraw_and_user_binds() {
         let super_only = r#"[
             {"modmask": 64, "submap": "", "key": "mouse:272", "dispatcher": "movewindow"},
             {"modmask": 64, "submap": "", "key": "mouse:273", "dispatcher": "resizewindow"},
@@ -2438,18 +2438,18 @@ mod tests {
             HyprBindOccupancy::Free
         );
 
-        // Overmark bind recognized by description OR by arg containing overmark + --click
-        let overmark_binds = r#"[
-            {"modmask": 0, "submap": "", "key": "mouse:272", "dispatcher": "execr", "arg": "'/usr/local/bin/om' --click", "description": "overmark-click-dismiss"},
-            {"modmask": 0, "submap": "", "key": "mouse:273", "dispatcher": "exec", "arg": "'/usr/bin/overmark' --click", "description": ""}
+        // Skydraw bind recognized by description OR by arg containing skydraw + --click
+        let skydraw_binds = r#"[
+            {"modmask": 0, "submap": "", "key": "mouse:272", "dispatcher": "execr", "arg": "'/usr/local/bin/om' --click", "description": "skydraw-click-dismiss"},
+            {"modmask": 0, "submap": "", "key": "mouse:273", "dispatcher": "exec", "arg": "'/usr/bin/skydraw' --click", "description": ""}
         ]"#;
         assert_eq!(
-            hyprland_button_occupancy(overmark_binds, "mouse:272").unwrap(),
-            HyprBindOccupancy::OwnedByOvermark
+            hyprland_button_occupancy(skydraw_binds, "mouse:272").unwrap(),
+            HyprBindOccupancy::OwnedBySkydraw
         );
         assert_eq!(
-            hyprland_button_occupancy(overmark_binds, "mouse:273").unwrap(),
-            HyprBindOccupancy::OwnedByOvermark
+            hyprland_button_occupancy(skydraw_binds, "mouse:273").unwrap(),
+            HyprBindOccupancy::OwnedBySkydraw
         );
 
         assert!(hyprland_button_occupancy("{invalid", "mouse:272").is_err());
@@ -2486,30 +2486,30 @@ mod tests {
     #[test]
     fn escapes_hyprland_lua_and_classic_bind_commands_safely() {
         assert_eq!(
-            hyprland_classic_bind_spec("mouse:272", "/usr/bin/overmark"),
-            ", mouse:272, exec, '/usr/bin/overmark' --click"
+            hyprland_classic_bind_spec("mouse:272", "/usr/bin/skydraw"),
+            ", mouse:272, exec, '/usr/bin/skydraw' --click"
         );
         assert_eq!(hyprland_classic_unbind_spec("mouse:272"), ", mouse:272");
         assert_eq!(
-            hyprland_lua_bind_script("mouse:272", "/usr/bin/overmark"),
-            r#"hl.bind("mouse:272", hl.dsp.exec_raw("\'/usr/bin/overmark\' --click"), { non_consuming = true, description = "overmark-click-dismiss" })"#
+            hyprland_lua_bind_script("mouse:272", "/usr/bin/skydraw"),
+            r#"hl.bind("mouse:272", hl.dsp.exec_raw("\'/usr/bin/skydraw\' --click"), { non_consuming = true, description = "skydraw-click-dismiss" })"#
         );
         assert_eq!(
             hyprland_lua_unbind_script("mouse:273"),
             r#"hl.unbind("mouse:273")"#
         );
 
-        let tricky = "/tmp/o'brien \"dir\"\\$(id)`rm`\n\r\0/overmark";
+        let tricky = "/tmp/o'brien \"dir\"\\$(id)`rm`\n\r\0/skydraw";
         let quoted_lua = lua_double_quote(tricky);
         assert_eq!(
             quoted_lua,
-            r#""/tmp/o\'brien \"dir\"\\$(id)`rm`\n\r\000/overmark""#
+            r#""/tmp/o\'brien \"dir\"\\$(id)`rm`\n\r\000/skydraw""#
         );
 
         let script = hyprland_lua_bind_script("mouse:272", tricky);
         assert!(script.starts_with(r#"hl.bind("mouse:272", hl.dsp.exec_raw(""#));
         assert!(script
-            .ends_with(r#""), { non_consuming = true, description = "overmark-click-dismiss" })"#));
+            .ends_with(r#""), { non_consuming = true, description = "skydraw-click-dismiss" })"#));
         assert!(!script.contains('\n'));
         assert!(!script.contains('\r'));
         assert!(!script.contains('\0'));

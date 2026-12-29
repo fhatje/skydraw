@@ -159,12 +159,12 @@ export function SettingsApp() {
     }
   };
 
-  const resolvedExe = runtime?.executable_path?.trim() || "overmark";
-  const mcpCommand = useExactPath ? resolvedExe : "overmark";
+  const resolvedExe = runtime?.executable_path?.trim() || "skydraw";
+  const mcpCommand = useExactPath ? resolvedExe : "skydraw";
   const mcpConfigJson = JSON.stringify(
     {
       mcpServers: {
-        overmark: {
+        skydraw: {
           command: mcpCommand,
           args: ["--mcp"],
         },
@@ -220,7 +220,7 @@ export function SettingsApp() {
       <aside className="flex w-52 flex-col border-r border-white/10 bg-slate-900/50 p-3">
         <div className="mb-4 px-2 pt-1">
           <h1 className="text-sm font-bold tracking-tight text-white">
-            Overmark
+            Skydraw
           </h1>
           <p className="text-[11px] text-slate-400">
             MCP Desktop Overlay · v0.1.0
@@ -281,7 +281,7 @@ export function SettingsApp() {
             className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:border-rose-400/40 hover:bg-rose-500/15 hover:text-rose-200"
           >
             <Power className="h-3.5 w-3.5" />
-            Quit Overmark
+            Quit Skydraw
           </button>
         </div>
       </aside>
@@ -296,14 +296,14 @@ export function SettingsApp() {
                   Connect Any Vision MCP Client
                 </h2>
                 <p className="mt-0.5 text-xs leading-relaxed text-slate-400">
-                  Overmark runs as a local Stdio MCP server (
+                  Skydraw runs as a local Stdio MCP server (
                   <code className="rounded bg-white/8 px-1 py-0.5 font-mono text-[11px] text-amber-200">
-                    overmark --mcp
+                    skydraw --mcp
                   </code>
                   ) for Claude Desktop, Cursor, Antigravity, Codex CLI, Zed,
                   Cline, and other MCP clients. Your AI client keeps the model,
                   login, and chat — zero accounts or API keys live inside
-                  Overmark.
+                  Skydraw.
                 </p>
               </div>
 
@@ -335,7 +335,7 @@ export function SettingsApp() {
                             : "text-slate-400 hover:text-slate-200"
                         }`}
                       >
-                        PATH (&quot;overmark&quot;)
+                        PATH (&quot;skydraw&quot;)
                       </button>
                     </div>
 
@@ -377,7 +377,7 @@ export function SettingsApp() {
                   <code className="font-mono text-slate-200">
                     draw_annotations
                   </code>
-                  , Overmark starts its click-through overlay daemon
+                  , Skydraw starts its click-through overlay daemon
                   automatically if it is not already running.
                 </p>
               </div>
@@ -390,7 +390,7 @@ export function SettingsApp() {
                       Live Overlay Controls &amp; Quick Test
                     </h3>
                     <p className="text-[11px] text-slate-400">
-                      Preview Overmark&apos;s lightboard arrows and handwritten
+                      Preview Skydraw&apos;s lightboard arrows and handwritten
                       KaTeX math right now.
                     </p>
                   </div>
@@ -615,12 +615,12 @@ export function SettingsApp() {
                   </div>
                   <p className="leading-relaxed text-slate-400">
                     Wayland compositors manage global hotkeys directly. Bind
-                    your preferred shortcuts to Overmark&apos;s instant CLI:
+                    your preferred shortcuts to Skydraw&apos;s instant CLI:
                   </p>
                   <pre className="overflow-x-auto rounded-lg bg-slate-950/80 p-2.5 font-mono text-[10.5px] text-cyan-200">
-{`overmark --clear
-overmark --toggle-interact
-overmark --settings`}
+{`skydraw --clear
+skydraw --toggle-interact
+skydraw --settings`}
                   </pre>
                 </div>
               )}

@@ -619,7 +619,7 @@ export function OverlayApp() {
 
   const handleDismiss = (id: string) => {
     api.dismissAnnotation(id).catch((err) => {
-      console.error("overmark: dismissAnnotation failed:", err);
+      console.error("skydraw: dismissAnnotation failed:", err);
     });
   };
 

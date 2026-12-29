@@ -1,7 +1,7 @@
 {
-  "name": "overmark",
+  "name": "skydraw",
   "version": "0.1.0",
-  "description": "Let AI show what it means, not just describe it. Overmark enables your AI to draw and write directly on your screen.",
+  "description": "Let AI show what it means, not just describe it. Skydraw enables your AI to draw and write directly on your screen.",
   "license": "MIT",
   "private": true,
   "type": "module",

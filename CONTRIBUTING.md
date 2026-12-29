@@ -1,6 +1,6 @@
-# Contributing to Overmark
+# Contributing to Skydraw
 
-Thanks for your interest in contributing! Overmark is an MIT-licensed open-source project and we aim to keep the codebase clean, modular, and welcoming.
+Thanks for your interest in contributing! Skydraw is an MIT-licensed open-source project and we aim to keep the codebase clean, modular, and welcoming.
 
 ## Development Workflow
 
